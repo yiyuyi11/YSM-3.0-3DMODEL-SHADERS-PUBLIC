@@ -1,0 +1,83 @@
+['guard', 'fitbox', 'npr', 'testbots'].each { module ->
+    def compileBase = tasks.named('compileYsmPort', JavaCompile)
+    tasks.register("compilePort${module.capitalize()}", JavaCompile) {
+        dependsOn tasks.named("ysmPortJar")
+        source = fileTree("${module}/src/main/java")
+        classpath = files(tasks.named("ysmPortJar", Jar).flatMap { it.archiveFile }) + compileBase.get().classpath
+        destinationDirectory = layout.buildDirectory.dir("port-addons/${module}")
+        options.release = 21
+        options.compilerArgs += ['-proc:none','-Xmaxerrs','1000']
+    }
+}
+
+tasks.register('nprPortJar', Jar) {
+    def compile = tasks.named('compilePortNpr', JavaCompile)
+    dependsOn compile
+    archiveFileName = 'endfield_npr-0.8.59-neoforge-1.21.1.jar'
+    from(compile.flatMap { it.destinationDirectory })
+    from('npr/src/main/resources') { exclude 'META-INF/mods.toml', 'META-INF/MANIFEST.MF' }
+}
+
+neoForge.runs.client.gameDirectory = layout.projectDirectory.dir(providers.gradleProperty('ysmClientGameDir').getOrElse('runClientPort'))
+
+tasks.register("fitboxPortJar", Jar) {
+    def compile = tasks.named("compilePortFitbox", JavaCompile)
+    dependsOn compile
+    archiveFileName = "ysm_fitbox-port-neoforge-1.21.1.jar"
+    from(compile.flatMap { it.destinationDirectory })
+    from("fitbox/src/main/resources") { exclude "META-INF/mods.toml", "META-INF/MANIFEST.MF" }
+}
+
+tasks.register("guardPortJar", Jar) {
+    def compile = tasks.named("compilePortGuard", JavaCompile)
+    dependsOn compile
+    archiveFileName = "ysmguard-port-neoforge-1.21.1.jar"
+    from(compile.flatMap { it.destinationDirectory })
+    from("guard/src/main/resources") { exclude "META-INF/mods.toml", "META-INF/MANIFEST.MF" }
+}
+
+if (providers.gradleProperty('ysmJoinSmoke').isPresent()) {
+    neoForge.runs.server.gameDirectory = layout.projectDirectory.dir('runRoomDedicated')
+    neoForge.runs.server.systemProperty 'ysm.joinSmoke', 'true'
+    neoForge.runs.client.systemProperty 'ysm.joinSmoke', 'true'
+}
+
+tasks.register('testbotsPortJar', Jar) {
+    def compile = tasks.named('compilePortTestbots', JavaCompile)
+    archiveFileName = 'ysm_testbots-0.1.3-neoforge-1.21.1.jar'
+    from(compile.flatMap { it.destinationDirectory })
+    from('testbots/src/main/resources')
+}
+
+if (providers.gradleProperty('ysmBotSmoke').isPresent()) {
+    neoForge.runs.server.gameDirectory = layout.projectDirectory.dir('runBotPortServer')
+    neoForge.runs.client.gameDirectory = layout.projectDirectory.dir('runBotPortObserver')
+    neoForge.runs.server.systemProperty 'ysm.botSmoke', 'true'
+    neoForge.runs.client.systemProperty 'ysm.botSmoke', 'true'
+    neoForge.runs.client.systemProperty 'ysm.joinSmoke', 'true'
+    neoForge.runs.client.programArguments.addAll('--username','ProbeObserver','--uuid',UUID.nameUUIDFromBytes('OfflinePlayer:ProbeObserver'.getBytes('UTF-8')).toString())
+}
+
+if (providers.gradleProperty('ysmCrowd').isPresent()) {
+    neoForge.runs.server.gameDirectory = layout.projectDirectory.dir('runBotPortServer')
+    neoForge.runs.client.gameDirectory = layout.projectDirectory.dir('runBotPortObserver')
+    neoForge.runs.server.systemProperty 'ysm.crowd', 'true'
+    neoForge.runs.client.systemProperty 'ysm.crowd', 'true'
+    neoForge.runs.client.systemProperty 'ysm.joinSmoke', 'true'
+    neoForge.runs.client.programArguments.addAll('--username','ProbeObserver','--uuid',UUID.nameUUIDFromBytes('OfflinePlayer:ProbeObserver'.getBytes('UTF-8')).toString())
+}
+
+if (providers.gradleProperty('ysmBench2').isPresent()) {
+    neoForge.runs.server.gameDirectory = layout.projectDirectory.dir('runBenchServer')
+    neoForge.runs.client.gameDirectory = layout.projectDirectory.dir('runBenchObserver')
+    neoForge.runs.server.systemProperty 'ysm.crowd', 'true'
+    neoForge.runs.client.systemProperty 'ysm.crowd', 'true'
+    neoForge.runs.client.systemProperty 'ysm.joinSmoke', 'true'
+    neoForge.runs.client.systemProperty 'ysm.bench2', 'true'
+    neoForge.runs.client.programArguments.addAll('--username','ProbeObserver','--uuid',UUID.nameUUIDFromBytes('OfflinePlayer:ProbeObserver'.getBytes('UTF-8')).toString())
+}
+
+// YSM, Endfield NPR and SlowWalk in one task.
+tasks.register('portCoreJars') {
+    dependsOn 'ysmPortJar', 'nprPortJar', 'slowwalkJar'
+}

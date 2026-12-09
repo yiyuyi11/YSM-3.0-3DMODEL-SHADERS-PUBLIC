@@ -1,0 +1,9 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.ysmnpr.endfield.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["GameRendererMixin", "GeoModelStateMixin", "FirstPersonModelStateMixin", "ItemInHandRendererMixin",
+    "LevelRendererMixin", "ParticleEngineAccessor", "BoatRendererMixin"],
+  "injectors": { "defaultRequire": 0 }
+}

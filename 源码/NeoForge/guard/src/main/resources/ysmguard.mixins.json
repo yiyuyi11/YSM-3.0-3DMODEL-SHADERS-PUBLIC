@@ -1,0 +1,10 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.ysmguard.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": ["ConnectionMixin", "PlayerListMixin", "PlayerUploadsMixin", "ForgeTransportPortAccessor",
+    "ServerAssetTransfersMixin", "RestrictedModelPolicyMixin", "ModelCommandMixin"],
+  "client": ["CacheDirectoryGuardMixin", "ClientModelRenderTargetManagerMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

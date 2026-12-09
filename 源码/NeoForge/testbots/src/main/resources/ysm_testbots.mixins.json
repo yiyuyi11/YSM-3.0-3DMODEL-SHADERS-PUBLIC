@@ -1,0 +1,15 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.ysmtest.bots.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "ChunkMapMixin",
+    "TrackedEntityMixin",
+    "PlayerListMixin",
+    "BotPacketSinkMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

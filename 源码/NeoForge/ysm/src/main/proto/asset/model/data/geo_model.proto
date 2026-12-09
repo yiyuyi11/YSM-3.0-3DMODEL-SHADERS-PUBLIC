@@ -1,0 +1,303 @@
+// SPDX-License-Identifier: CC0-1.0
+syntax = "proto3";
+
+package mixel.asset.model.data;
+
+// struct_pb 要求所有 repeated scalar 为 packed
+
+message CubeLegacy {
+  uint32 faceCount = 1;
+  repeated float pos = 2 [packed = true];
+  repeated uint32 pos_indices = 3 [packed = true];
+  repeated float uv = 4 [packed = true];
+  repeated uint32 uv_indices = 5 [packed = true];
+  repeated float normal = 6 [packed = true];
+}
+
+message Cubes {
+  repeated CubeLegacy cubes_legacy = 1;  // 兼容旧版模型格式
+}
+
+message Bone {
+  string name = 1;
+  optional string parent = 2;
+  repeated float pivot = 3 [packed = true];
+  repeated float rotate = 4 [packed = true];
+  optional bool debug = 5;
+  optional uint32 cubeCount = 6;
+}
+
+message GeoProperties {
+  float texture_height = 1;
+  float texture_width = 2;
+}
+
+// Rest-position offsets of a vertex subset, scaled by a weight read from a
+// driver bone's animation attributes before skinning.
+message MorphTarget {
+  uint32 bone = 1;                                // GeoModel.bones index of the driver
+  uint32 driver = 2;                              // 0: weight = X translation; 1: weight = 1 - Y scale; clamped to [0, 1]
+  repeated uint32 vertices = 3 [packed = true];   // SkinnedMesh vertex indices
+  repeated float deltas = 4 [packed = true];      // xyz per listed vertex at full weight, model units
+}
+
+// Triangle mesh skinned by linear blend skinning. A GeoModel may carry cubes,
+// a mesh, or both.
+message SkinnedMesh {
+  repeated float positions = 1 [packed = true];   // xyz per vertex, model units
+  repeated float normals = 2 [packed = true];     // xyz per vertex
+  repeated float uvs = 3 [packed = true];         // normalized uv per vertex
+  repeated uint32 joints = 4 [packed = true];     // 4 GeoModel.bones indices per vertex
+  repeated float weights = 5 [packed = true];     // 4 weights per vertex
+  repeated uint32 triangles = 6 [packed = true];  // 3 vertex indices per triangle
+  repeated MorphTarget morphs = 7;
+  repeated uint32 outline_triangles = 8 [packed = true];  // 3 vertex indices per triangle: inverted-hull outline drawn with back-face culling in its own pass
+}
+
+// Spring bone physics. Points are in the zero-rotation model space in model
+// units, like SkinnedMesh positions. Each joint rotates its bone about the
+// pivot so the bone points at a simulated tail.
+message SpringJoint {
+  uint32 bone = 1;                                 // GeoModel.bones index
+  repeated float tail = 2 [packed = true];         // rest tail point, xyz
+  float hit_radius = 3;                            // tail sphere radius, model units
+  float stiffness = 4;                             // pull toward the animated direction, per second
+  float drag = 5;                                  // velocity loss per 1/60 s, [0, 1]
+  float gravity_power = 6;                         // model units per second
+  repeated float gravity_dir = 7 [packed = true];  // xyz, world down is (0, -1, 0)
+  uint32 chain = 8;                                // SpringBones.chains index
+  // Angle limit (VRMC_springBone_limit), applied after inertia and after each
+  // collider push. The limit space turns with the bone's animated pose; its +Y
+  // is the cone / hinge axis, the hinge turns about +X, spherical pitch turns
+  // about +X and yaw toward +X.
+  uint32 limit = 9;                                     // 0 none, 1 cone, 2 hinge, 3 spherical
+  repeated float limit_rotation = 10 [packed = true];  // limit space in the zero-rotation model space, quaternion xyzw
+  float limit_angle = 11;                               // cone or hinge angle, spherical pitch; radians
+  float limit_yaw = 12;                                 // spherical yaw, radians
+  // Backstop (anti-clip): the tail may come at most backstop_allowance (model
+  // units) closer to the axis of SpringBones.body[backstop - 1] than the
+  // animated pose puts it; 0: no backstop.
+  uint32 backstop = 13;
+  float backstop_allowance = 14;
+  // Leg sync (anti-clip, hem chains): every step the animated tail moves out
+  // by sync_share of how far the bone of SpringBones.body[sync - 1] would
+  // carry the rest tail beyond the animated one, away from that capsule's
+  // axis (only outward); 0: no sync.
+  uint32 sync = 15;
+  float sync_share = 16;
+  // Cloth island (humanoid.json "cloth_solver": "xpbd" or "xpbd_body"): 1
+  // headwear (xpbd_body: every joint the head carries), 2 cloth;
+  // 0 steps the joint on its own. The native solves the joints with a group,
+  // every joint below them and their links together (XPBD); their segments
+  // touch as SpringBones.cloth_pairs lists. Joints below a tagged one take
+  // its group.
+  uint32 cloth_group = 17;
+  // Cloth island layer, 0 for none (pre-baked from the rest pose: radially
+  // inner cloth low, outer cloth and hair high). Of two touching segments
+  // whose layers differ, the higher one's stays outside the lower one's
+  // along the lower one's cloth_outward, and the lower one is not pushed.
+  uint32 cloth_layer = 18;
+  // Rest outward direction (unit xyz, zero-rotation model space: away from
+  // the hip axis; xpbd_body: from the head's for the joints the head
+  // carries) that the joint's bone pose carries; set with a layer.
+  repeated float cloth_outward = 19 [packed = true];
+  // Share of the drag that acts on the tail's velocity relative to the air
+  // instead of the body's drift, [0, 1]; 0: the native 0.15. How far a run's
+  // wind trails the tail.
+  float air_drag = 20;
+  // Share of the body's velocity changes (a start, a stop, a turn, a jump or
+  // a landing) the tail takes on at once instead of through its inertia,
+  // [0, 1]; 0: none, the tail keeps its velocity in the world. Unlike
+  // SpringBones.inertia_damping, which carries a share of all travel and
+  // turning and so also weakens the run's wind, steady travel stays inertial
+  // and trails as before; it takes its share of the motion the inertia
+  // limits leave (the two shares multiply).
+  float body_carry = 21;
+  // Magica Cloth 2 team (SpringBones.teams index + 1, 0 none): the joint is a
+  // cloth island particle stepped as that team's BoneCloth (Line). Its
+  // gravity_power is then an acceleration (model units per second squared),
+  // hit_radius the particle radius, drag the team's damping per 1/60 s.
+  uint32 team = 22;
+  // The team's angle restoration per 90 Hz step at the joint's depth
+  // (Magica's stiffness curve value x 0.2), [0, 1].
+  float restoration = 23;
+  // Magica Cloth 2 vertex depth of the joint's tail particle, [0, 1].
+  float depth = 24;
+  // Head look (SpringBones.look_bone): the share of the look bone's look up
+  // (its pitch against look_neck) that the joint's bone does not take in its
+  // animated pose, [0, 1]: 0 carried by the head as animated, 1 as if the head
+  // had not looked up (the bones below a joint take its share until their own).
+  float look_share = 25;
+}
+
+// Cloth island segments (each joint's bone from its head to its tail) that
+// may touch.
+message SpringClothPair {
+  uint32 a = 1;         // GeoModel.bones index of a joint's bone
+  uint32 b = 2;         // GeoModel.bones index of another joint's bone
+  float distance = 3;   // how close the two bones may come, model units
+}
+
+// Distance limit between two joints' tails (anti-clip: neighbouring hem
+// chains, level by level, so the cloth between them cannot tear open).
+message SpringLink {
+  uint32 a = 1;     // GeoModel.bones index of a joint's bone
+  uint32 b = 2;     // GeoModel.bones index of another joint's bone
+  float rest = 3;   // rest distance between the two tails, model units
+  // How deep points along the link may come into a collider (with the hit
+  // radius blended between the two joints') before they are pushed out:
+  // their deepest rest depth, model units, so the rest pose is kept.
+  float allowance = 4;
+  // Cloth island lateral link (between neighbouring strands of a cloth
+  // piece, paired along their normalised lengths): b's end lies share of the
+  // way from b's tail toward the tail of the joint on bone c - 1 (0: b's
+  // tail alone).
+  uint32 c = 5;
+  float share = 6;   // [0, 1]
+  // Which solver form keeps the link (SpringBones.default_form): 0 both, 1
+  // the cloth island's only (its lateral links), 2 the default springs' only
+  // (the links the island replaced).
+  uint32 solver = 7;
+}
+
+// Capsule from head to tail carried by a bone; a sphere when both coincide.
+message SpringCollider {
+  uint32 bone = 1;
+  repeated float head = 2 [packed = true];
+  repeated float tail = 3 [packed = true];
+  float radius = 4;
+  // 0: keeps tails out of the sphere / capsule; 1: keeps them inside it
+  // (VRMC_springBone_extended_collider inside); 2: plane through head with
+  // its normal toward tail, keeps tails on the normal's side (radius unused).
+  uint32 type = 5;
+  // Radius at tail (a tapered capsule, linear along the axis); 0: radius.
+  float tail_radius = 6;
+}
+
+// A Magica Cloth 2 team's parameters (SpringJoint.team): the original setup of
+// an Endfield character's cloth component.
+message SpringClothTeam {
+  // Gravity reduction while upright (gravityFalloff) and the angle
+  // restoration's (its gravityFalloff), [0, 1].
+  float gravity_falloff = 1;
+  float restoration_falloff = 2;
+  // Share of the angle restoration's moves kept out of the velocity.
+  float restoration_attenuation = 3;
+  // Angle limit stiffness: how much of the excess one pass takes back.
+  float limit_stiffness = 4;
+  // Tether: how far (share) a particle may come closer to its root than its
+  // base pose has it.
+  float tether_compression = 5;
+  // Collider friction (static and dynamic), [0, 1].
+  float friction = 6;
+  // Particle speed limit, model units per second; 0 none.
+  float particle_speed_limit = 7;
+  // Inertia: the share of the model's motion the particles keep in the world
+  // (world inertia), its speed limits beyond which they move with the model
+  // (radians / model units per second, 0 none), and the share of the rest a
+  // step keeps (local inertia, less depth_inertia (1 - depth^2) of it).
+  float world_inertia = 8;
+  float turn_limit = 9;
+  float move_limit = 10;
+  float local_inertia = 11;
+  float depth_inertia = 12;
+}
+
+message SpringChain {
+  repeated uint32 colliders = 1 [packed = true];  // SpringBones.colliders indices
+  // GeoModel.bones index + 1 of the chain's center (VRM spring center): inertia
+  // is computed in that bone's space, so its motion does not swing the chain.
+  // 0: world space.
+  uint32 center = 2;
+}
+
+// Body proxy capsule (anti-clip) carried by a bone: radius at head,
+// tail_radius at tail, linear in between along the axis; a sphere when the
+// ends coincide.
+message BodyCapsule {
+  uint32 bone = 1;                            // GeoModel.bones index
+  repeated float head = 2 [packed = true];    // xyz, zero-rotation model space
+  repeated float tail = 3 [packed = true];
+  float radius = 4;                           // model units
+  float tail_radius = 5;
+}
+
+message SpringBones {
+  repeated SpringJoint joints = 1;  // at most one per bone
+  repeated SpringCollider colliders = 2;
+  repeated SpringChain chains = 3;
+  // Anti-clip body proxy: joint backstops and the vertex push-out test these.
+  repeated BodyCapsule body = 4;  // at most 64
+  // Post-skinning push-out, per SkinnedMesh vertex (all three empty: none). A
+  // skinned vertex deeper than push_allowance (its rest depth, model units)
+  // inside a capsule of its push_capsules mask moves push_share of the excess
+  // out along the capsule's radius. The masks were uint32 (at most 32
+  // capsules) before: the same varints on the wire.
+  repeated float push_share = 5 [packed = true];       // [0, 1]; 0: never pushed
+  repeated float push_allowance = 6 [packed = true];   // >= 0
+  repeated uint64 push_capsules = 7 [packed = true];   // bit c: tested against body[c]
+  // After every step a link longer than rest * (1 + link_stretch) pulls its
+  // tails back to that length and one shorter than rest * (1 -
+  // link_compression) pushes them apart to it (a tail a collider holds moves
+  // less); then link_points points evenly along each link are kept out of
+  // both chains' colliders (0: none), and the tails collide again.
+  repeated SpringLink links = 8;
+  float link_stretch = 9;
+  float link_compression = 10;
+  uint32 link_points = 11;
+  // Soft start of the push-out per vertex, model units (empty: none): the
+  // push ramps in smoothly over the first 2 * push_margin beyond
+  // push_allowance and is whole from there.
+  repeated float push_margin = 12 [packed = true];   // >= 0
+  // Inertia limits (anti-clip, after MagicaCloth's world movement / rotation
+  // speed limits): per second, the model's turn beyond inertia_turn_limit and
+  // its travel beyond inertia_move_limit, and inertia_damping of the rest,
+  // carry the spring tails with the model instead of leaving them behind in
+  // the world (pivot: the model origin). 0: no limit, full inertia.
+  float inertia_turn_limit = 13;  // radians per second, >= 0
+  float inertia_move_limit = 14;  // model units per second, >= 0
+  float inertia_damping = 15;     // [0, 1]
+  // Time constant of the body velocity estimate the springs' drag follows
+  // (85% of it is carried, the rest is air drag); a long one keeps carrying
+  // the tails on after a stop or a landing. 0: the original 0.1 s.
+  float body_velocity_seconds = 16;  // seconds, [0, 1]
+  // Cloth island contacts (pre-baked): the only segment pairs that ever
+  // touch, those that can reach each other from the rest pose and do not
+  // cross there.
+  repeated SpringClothPair cloth_pairs = 17;
+  // Cloth island damping: 0 the plain XPBD step; 1 Magica Cloth 2's velocity
+  // attenuation, contact friction and particle speed limit for the cloth
+  // pieces (strands lateral links join, headwear aside); 2 that plus Magica
+  // Cloth 2 BoneCloth's masses by depth and triangle bending.
+  uint32 cloth_damping = 18;  // 0, 1 or 2
+  // Whether the cloth island's joints may also run as the default springs
+  // (links tagged by SpringLink.solver): the client's crowd tiers keep the
+  // island for the local player and the nearest others only.
+  bool default_form = 19;
+  // Cloth island softness (humanoid.json "cloth_softness", 0..1): 0 the
+  // island's lateral links as they are; toward 1 looser and longer.
+  float cloth_softness = 20;
+  // Magica Cloth 2 triangle bending stiffness (humanoid.json "cloth_bend",
+  // 0..1, cloth_damping 2 only).
+  float cloth_bend = 21;
+  // Magica Cloth 2 teams (SpringJoint.team): a model with teams steps its
+  // cloth island as Magica Cloth 2 does, at its 90 Hz, one pass a step
+  // (Endfield characters' original setups, EndfieldMc2Setup).
+  repeated SpringClothTeam teams = 22;
+  // Head look (HairLook): GeoModel.bones index + 1 of the bone that takes the
+  // view's turn (the head), 0 none; joints with a look_share keep that share
+  // of its look up against look_neck (GeoModel.bones index + 1, 0: the head's
+  // parent) out of their animated pose, so strands hanging below the head
+  // follow the neck as much as their shares say, and the joints below it keep
+  // their side of colliders and backstops.
+  uint32 look_bone = 23;
+  uint32 look_neck = 24;
+}
+
+message GeoModel {
+  repeated Bone bones = 1;
+  GeoProperties properties = 2;
+  bytes cubes = 3;
+  bytes mesh = 4;     // serialized SkinnedMesh; empty when absent
+  bytes springs = 5;  // serialized SpringBones; empty when absent
+}

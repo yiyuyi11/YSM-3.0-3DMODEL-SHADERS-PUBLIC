@@ -1,0 +1,26 @@
+// Run the original behavioral checks against the jars shipped for NeoForge.
+def suites = [
+    guard: ["CryptoTest","PackTest"],
+    fitbox: ["com.elfmcys.ysm.format.parser.FitTests"],
+    npr: ["com.ysmnpr.endfield.RainWetStateTest","com.ysmnpr.endfield.RainAnchorsTest"],
+]
+def allChecks = tasks.register('checkPortAddons')
+suites.each { module, entryPoints ->
+    def artifact = tasks.named("${module}PortJar", Jar)
+    def libraries = files(artifact.flatMap { it.archiveFile }, tasks.named('ysmPortJar', Jar).flatMap { it.archiveFile }) + tasks.named('compileYsmPort', JavaCompile).get().classpath
+    def compile = tasks.register("compile${module.capitalize()}Checks", JavaCompile) {
+        source = fileTree("${module}/src/verification/java")
+        classpath = libraries
+        destinationDirectory = layout.buildDirectory.dir("verification/${module}")
+        options.release = 21
+        options.encoding = 'UTF-8'
+        options.compilerArgs.add('-proc:none')
+    }
+    entryPoints.each { entry ->
+        def check = tasks.register("verify${entry.tokenize('.').last()}", JavaExec) {
+            mainClass = entry
+            classpath = files(compile.flatMap { it.destinationDirectory }) + libraries
+        }
+        allChecks.configure { dependsOn check }
+    }
+}

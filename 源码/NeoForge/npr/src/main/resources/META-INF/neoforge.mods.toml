@@ -1,0 +1,37 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="MIT"
+
+[[mods]]
+modId="endfield_npr"
+version="0.8.59"
+displayName="Endfield NPR for YSM"
+description='''Arknights: Endfield style (HGRP/CharacterNPR) character shading for YesSteveModel humanoid models, drawn after the Oculus/Iris shader pack so the pack cannot relight it.'''
+
+[[dependencies.endfield_npr]]
+    modId="neoforge"
+    type="required"
+    versionRange="[21.1,21.2)"
+    ordering="NONE"
+    side="CLIENT"
+[[dependencies.endfield_npr]]
+    modId="minecraft"
+    type="required"
+    versionRange="[1.21.1]"
+    ordering="NONE"
+    side="CLIENT"
+[[dependencies.endfield_npr]]
+    modId="ysm"
+    type="required"
+    versionRange="[3,)"
+    ordering="AFTER"
+    side="CLIENT"
+[[dependencies.endfield_npr]]
+    modId="iris"
+    type="required"
+    versionRange="[1.8,)"
+    ordering="AFTER"
+    side="CLIENT"
+
+[[mixins]]
+config="endfield_npr.mixins.json"

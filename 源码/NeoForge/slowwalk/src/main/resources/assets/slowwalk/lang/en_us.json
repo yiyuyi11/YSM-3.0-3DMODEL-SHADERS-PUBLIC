@@ -1,0 +1,8 @@
+{
+  "key.categories.slowwalk": "Slow Walk",
+  "key.slowwalk": "Slow walk (toggle / hold)",
+  "hud.slowwalk": "Slow walk",
+  "message.slowwalk.on": "Slow walk: ON (~%s blocks/s)",
+  "message.slowwalk.off": "Slow walk: OFF",
+  "message.slowwalk.off_sprint": "Slow walk: OFF (sprinting)"
+}

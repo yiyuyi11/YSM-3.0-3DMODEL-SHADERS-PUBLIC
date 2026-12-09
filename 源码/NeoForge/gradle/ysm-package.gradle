@@ -1,0 +1,49 @@
+def runtimeLibs = fileTree('libs/ysm-runtime') {
+    include 'quickbuf-runtime-*.jar', 'semaweave-*.jar', 'janino-*.jar'
+}
+configurations { ysmRuntimeLibraries }
+repositories { mavenCentral() }
+dependencies {
+    ysmRuntimeLibraries runtimeLibs
+    ysmRuntimeLibraries 'org.codehaus.janino:commons-compiler:3.1.12'
+}
+def declarations = tasks.register('compileYsmDeclarations', JavaCompile) {
+    source = fileTree('ysm/src/declaration/java')
+    classpath = files()
+    destinationDirectory = layout.buildDirectory.dir('ysm-declaration-classes')
+    options.release = 21
+    options.compilerArgs += ['-proc:none']
+}
+tasks.named('compileYsmPort', JavaCompile) {
+    dependsOn declarations
+    options.compilerArgs.remove('-proc:none')
+    options.compilerArgs += ['-processor','com.elfmcys.ysm.api.internal.processor.UnifiedDeclarationProcessor']
+    options.annotationProcessorPath = files(declarations.flatMap { it.destinationDirectory })
+}
+tasks.register('ysmPortJar', plugins.getPlugin('com.gradleup.shadow').class.classLoader.loadClass('com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar')) {
+    dependsOn tasks.named('compileYsmPort')
+    archiveFileName = 'YSM-3.0-3DMODEL-1.21.1-NeoForge.jar'
+    destinationDirectory = layout.buildDirectory.dir('libs')
+    configurations = [project.configurations.ysmRuntimeLibraries]
+    from(tasks.named('compileYsmPort').flatMap { it.destinationDirectory })
+    from('ysm/src/main/resources') { exclude 'META-INF/mods.toml' }
+    from(zipTree('libs/compat-1.21.1/ysm-private-asm.jar'))
+    // The natives ship in ysm/src/main/resources/META-INF/native (as on 1.20.1); the released jar in the repository's
+    // mods/ supplies the packaged data the port has no source copy of, and YSM's license and notices.
+    // assets/ysm/builtin-index.json ships from ysm/src/main/resources: the 1.20.1 build generates it
+    // (generateBuiltinModelIndex) from the same assets/ysm/builtin tree; copy it from the 1.20.1 jar when that changes.
+    from(zipTree('../../mods/YSM-3.0-3DMODEL-1.21.1-NeoForge.jar')) {
+        include 'ysm/**', 'ysm_motion_defaults/**', 'LICENSE', 'NOTICE.md'
+        // garment profiles ship from ysm/src/main/resources/ysm/garment_surface (re-keyed at pelica.m9)
+        exclude 'ysm/garment_surface/**'
+    }
+    mergeServiceFiles()
+    relocate 'us.hebi.quickbuf', 'com.elfmcys.quickbuf'
+    relocate 'mixel', 'com.elfmcys.mixel'
+    relocate 'dev.semaweave', 'com.elfmcys.ysm.internal.expression.semaweave'
+    relocate 'org.codehaus.janino', 'com.elfmcys.ysm.internal.expression.janino'
+    relocate 'org.codehaus.commons.compiler', 'com.elfmcys.ysm.internal.expression.commonscompiler'
+    // Dependency signatures describe their original archives, before relocation.
+    exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA', 'META-INF/*.EC'
+    exclude 'module-info.class', 'META-INF/versions/**/module-info.class'
+}

@@ -1,0 +1,36 @@
+* text=auto eol=lf
+
+# Windows 脚本必须保留 CRLF
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+
+# 二进制：不做行尾与合并处理
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.jar binary
+*.vrm binary
+*.glb binary
+*.bin binary
+*.gz binary
+*.class binary
+*.zip binary
+*.mesh binary
+*.pyc binary
+
+# 文档与代码：diff 友好
+*.md text diff=markdown
+*.java text
+*.py text
+*.sh text eol=lf
+*.glsl text
+*.fsh text
+*.vsh text
+*.json text
+*.toml text
+*.properties text
+*.diff text
+*.patch text
+*.tsrg text

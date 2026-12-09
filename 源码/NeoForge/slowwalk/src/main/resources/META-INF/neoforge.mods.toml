@@ -1,0 +1,27 @@
+modLoader = "javafml"
+loaderVersion = "[4,)"
+license = "MIT"
+
+[[mods]]
+modId = "slowwalk"
+version = "1.1.0"
+displayName = "Slow Walk"
+authors = "pelica"
+description = '''Client-only: a key (default N) toggles slow walking at Arknights: Endfield's own walk speed (default 1.22 blocks/s), where YesSteveModel plays the Endfield walk at the game's cadence.
+客户端模组：按键（默认N）切换慢走，默认速度为终末地的走路速度（约 1.22 格/秒），YSM 在这个速度按游戏的步频播放终末地走路。'''
+
+[[dependencies.slowwalk]]
+modId = "neoforge"
+type = "required"
+versionRange = "[21.1,)"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.slowwalk]]
+modId = "minecraft"
+type = "required"
+versionRange = "[1.21.1]"
+ordering = "NONE"
+side = "CLIENT"
+[[mixins]]
+config = "slowwalk.mixins.json"
