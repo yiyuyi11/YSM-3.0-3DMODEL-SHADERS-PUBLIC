@@ -1,0 +1,44 @@
+// Interpreter/AOT Molang parity on converted models: every program location of the player target (MAIN, FP_ARM) runs
+// through the AOT artifact and through the interpreter on sampled inputs; any disagreement fails the task.
+//   ./gradlew verifyMolangInterpreterParity -PparityModels=<model dir or .mxc>[,...] [-PparitySamples=N]
+// Compiles against the main runtime classpath only (the test sources are not needed). The moddev Forge jar keeps
+// Forge's signature files over patched classes, which fails JarFile verification in a plain JVM, so the run uses an
+// unpacked copy without them.
+
+def paritySource = file('src/verification/molang/interpreterParity/java')
+def parityClasses = layout.buildDirectory.dir('interpreter-parity/classes')
+def isForgeJar = { File file -> file.name.startsWith('forge-') && file.name.endsWith('.jar') }
+
+def compileParity = tasks.register('compileMolangInterpreterParity', JavaCompile) {
+    source(paritySource)
+    classpath = sourceSets.main.runtimeClasspath
+    destinationDirectory = parityClasses
+    options.compilerArgs += ['-proc:none']
+    options.release = 17
+    options.encoding = 'UTF-8'
+}
+
+def unsignedRuntime = tasks.register('unsignedParityRuntime', Sync) {
+    dependsOn sourceSets.main.runtimeClasspath
+    into layout.buildDirectory.dir('interpreter-parity/unsigned-forge')
+    from({ sourceSets.main.runtimeClasspath.filter(isForgeJar).collect { zipTree(it) } }) {
+        exclude 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.EC', 'META-INF/*.DSA'
+    }
+}
+
+tasks.register('verifyMolangInterpreterParity', JavaExec) {
+    group = 'verification'
+    description = 'Runs every player-target Molang program of the given models on the interpreter and the AOT artifact.'
+    dependsOn compileParity, unsignedRuntime
+    mainClass = 'com.elfmcys.ysm.model.resource.client.render.MolangInterpreterParity'
+    maxHeapSize = '1400m'
+    doFirst {
+        classpath = files(parityClasses, unsignedRuntime.get().destinationDir) +
+                sourceSets.main.runtimeClasspath.filter { !isForgeJar(it) }
+        environment 'YSM_NATIVE_PATH', ysmNativeLibraryPath.get()
+        def models = (findProperty('parityModels') ?: '').toString().split(',').findAll { !it.isBlank() }
+        if (models.isEmpty())
+            throw new GradleException('Pass -PparityModels=<model dir or .mxc>[,...]')
+        args = ['--samples', (findProperty('paritySamples') ?: '4').toString()] + models
+    }
+}

@@ -1,0 +1,734 @@
+diff --git a/modules/gfx/src/renderer/spring_lanes.inc b/modules/gfx/src/renderer/spring_lanes.inc
+index ff67513..13a319b 100644
+--- a/modules/gfx/src/renderer/spring_lanes.inc
++++ b/modules/gfx/src/renderer/spring_lanes.inc
+@@ -323,8 +323,8 @@ struct Lanes {
+ 
+     // How far the island has turned each bone from its posed direction at
+     // the substep's start, and what that carries: the target and posed
+-    // directions and the limit space as the bone above turns them. Depth
+-    // batches: the bone above has turned.
++    // directions and the limit space as the bone above turns them, and an
++    // offset head (kFixOffsetHead). Depth batches: the bone above has turned.
+     template <typename Particles, typename Batches>
+     static void Turn(const IslandFields& f, const Particles& particles, const Batches& depths) {
+         for (size_t batch = 0; batch + 1 < depths.offsets.size(); ++batch) {
+@@ -334,22 +334,43 @@ struct Lanes {
+                 const auto& slots = lanes.item;
+                 const M live = Within(lanes.n) & Flags(f, slots, kLive);
+                 const M pinned = Flags(f, slots, kPinnedHead);
++                const M offset = Flags(f, slots, kOffsetHead);
++                const M fixed_head = pinned & ~offset;
+                 Slots parents;
+                 for (int lane = 0; lane < kLanes; ++lane) {
+                     const auto parent = particles[slots[lane]].parent;
+-                    parents[lane] = pinned[lane] != 0 || parent == UINT32_MAX ? slots[lane] : parent;
++                    parents[lane] =
++                        fixed_head[lane] != 0 || parent == UINT32_MAX ? slots[lane] : parent;
+                 }
+                 Mat above;
+                 for (int column = 0; column < 3; ++column) {
+                     for (int row = 0; row < 3; ++row) {
+                         above.m[column][row] =
+-                            Select(pinned, Splat(column == row ? 1.0f : 0.0f),
++                            Select(fixed_head, Splat(column == row ? 1.0f : 0.0f),
+                                    Gather(f.Field(kTurn + column * 3 + row), parents));
+                     }
+                 }
+                 const auto from = Rotate(above, Gather3(f, kPosed, slots));
+-                const auto head =
++                auto head =
+                     Select(pinned, Gather3(f, kHead, slots), Gather3(f, kStart, parents));
++                if (Any(live & offset)) {
++                    // Where the parent bone, turned from its head's place at
++                    // the substep's start, carries the offset head.
++                    const M parent_pinned = Flags(f, parents, kPinnedHead);
++                    Slots grandparents;
++                    for (int lane = 0; lane < kLanes; ++lane) {
++                        const auto above_parent = particles[parents[lane]].parent;
++                        grandparents[lane] = parent_pinned[lane] != 0 || above_parent == UINT32_MAX
++                                                 ? parents[lane]
++                                                 : above_parent;
++                    }
++                    const auto carried = Add(
++                        Select(parent_pinned, Gather3(f, kHead, parents),
++                               Gather3(f, kStart, grandparents)),
++                        Rotate(above, Gather3(f, kHeadOffset, slots)));
++                    Scatter3(f, kHead, slots, live & offset, carried);
++                    head = Select(offset, carried, head);
++                }
+                 const auto swing = RotationBetween(
+                     from, Normalize(Sub(Gather3(f, kStart, slots), head), from));
+                 const auto turn = Multiply(swing, above);
+@@ -390,11 +411,16 @@ struct Lanes {
+     // Along each chain the bone's length and bending, the stiffness toward
+     // the animated direction as the bones above now turn it, the tether, the
+     // angle limit (limit(slot, head, x) returns x limited); each correction's
+-    // velocity share stays out of a cloth piece's velocity.
++    // velocity share stays out of a cloth piece's velocity. fixes: the
++    // kFix* bits under measurement (spring_physics.cc).
+     template <typename Particles, typename Batches, typename Limit>
+     static void Chain(const IslandFields& f, const Particles& particles, const Batches& chains,
+-                      float substep_squared, const Limit& limit) {
++                      float substep_squared, uint32_t fixes, const Limit& limit) {
+         const auto squared = Splat(substep_squared);
++        const bool current = (fixes & kFixCurrentTurn) != 0;
++        const bool head_reaction = (fixes & kFixHeadReaction) != 0;
++        const bool bend_reaction = (fixes & kFixBendReaction) != 0;
++        const bool one_way = (fixes & (kFixOneWayStrands | kFixOneWayCloth)) != 0;
+         for (size_t batch = 0; batch + 1 < chains.offsets.size(); ++batch) {
+             for (auto first = chains.offsets[batch]; first < chains.offsets[batch + 1];
+                  first += kLanes) {
+@@ -427,8 +453,51 @@ struct Lanes {
+                     anchors[lane] = f.Word(kAnchor, slots[lane]);
+                 }
+                 auto head = Select(pinned, Gather3(f, kHead, slots), Gather3(f, kX, parents));
+-                const auto head_weight =
++                // kFixOffsetCurrent: an offset head where the parent bone
++                // carries it after the parent's own corrections this substep
++                // (Turn placed it as the substep started).
++                const M offset = (fixes & kFixOffsetCurrent) != 0 ? active & Flags(f, slots, kOffsetHead)
++                                                                   : M{};
++                if (Any(offset)) {
++                    Slots owner;
++                    Slots owner_above;
++                    for (int lane = 0; lane < kLanes; ++lane) {
++                        const auto parent = particles[slots[lane]].parent;
++                        owner[lane] = offset[lane] != 0 ? parent : slots[lane];
++                    }
++                    const M owner_pinned = Flags(f, owner, kPinnedHead);
++                    for (int lane = 0; lane < kLanes; ++lane) {
++                        const auto above = particles[owner[lane]].parent;
++                        owner_above[lane] =
++                            owner_pinned[lane] != 0 || above == UINT32_MAX ? owner[lane] : above;
++                    }
++                    Mat owner_turn;
++                    for (int column = 0; column < 3; ++column) {
++                        for (int row = 0; row < 3; ++row) {
++                            owner_turn.m[column][row] =
++                                Gather(f.Field(kTurn + column * 3 + row), owner);
++                        }
++                    }
++                    const auto owner_head = Select(owner_pinned, Gather3(f, kHead, owner),
++                                                   Gather3(f, kX, owner_above));
++                    const auto was = Rotate(owner_turn, Gather3(f, kPosed, owner));
++                    const auto now = Normalize(Sub(Gather3(f, kX, owner), owner_head), was);
++                    const auto carried = Add(
++                        owner_head,
++                        Rotate(RotationBetween(was, now),
++                               Rotate(owner_turn, Gather3(f, kHeadOffset, slots))));
++                    head = Select(offset, carried, head);
++                }
++                auto head_weight =
+                     Select(pinned, Splat(0.0f), Gather(f.Field(kInverseMass), parents));
++                // kFixOneWayStrands: a strand without lateral links moves
++                // no bone above it.
++                const M strand = (fixes & kFixOneWayCloth) != 0 ? ~M{}
++                                 : one_way                      ? ~Flags(f, slots, kLinked)
++                                                                : M{};
++                if (one_way) {
++                    head_weight = Select(strand, Splat(0.0f), head_weight);
++                }
+                 auto x = Gather3(f, kX, slots);
+                 auto from = Gather3(f, kVelocityFrom, slots);
+                 auto parent_from = Gather3(f, kVelocityFrom, parents);
+@@ -449,18 +518,63 @@ struct Lanes {
+                 const M bend = active & ~pinned & (attract >= Splat(0.0f));
+                 auto above = Select(parent_pinned, Gather3(f, kHead, parents),
+                                     Gather3(f, kX, grandparents));
+-                const auto above_weight =
++                auto above_weight =
+                     Select(parent_pinned, Splat(0.0f), Gather(f.Field(kInverseMass), grandparents));
++                if (one_way) {
++                    above_weight = Select(strand, Splat(0.0f), above_weight);
++                }
+                 Pull(bend, above, above_weight, x, weight, Gather(f.Field(kBendRest), slots),
+                      attract * Splat(kIslandBendShare), squared);
+                 // The stiffness as an attraction toward the animated
+                 // direction.
+                 const M attracted = active & (attract >= Splat(0.0f));
+-                const auto target = Add(head, Scale(Gather3(f, kAim, slots), length));
+-                x = Select(attracted,
+-                           Add(x, Scale(Sub(target, x),
+-                                        weight / (weight + attract / squared))),
+-                           x);
++                auto aim = Gather3(f, kAim, slots);
++                // kFixCurrentTurn: the parent bone's turn since the
++                // substep's start (Turn) carries the target and the limit
++                // frame on.
++                Mat since{};
++                const M turned = current ? active & ~pinned : M{};
++                const auto parent_now = Normalize(Sub(head, above), aim);
++                if (current) {
++                    const auto parent_start = Normalize(
++                        Sub(Gather3(f, kStart, parents),
++                            Select(parent_pinned, Gather3(f, kHead, parents),
++                                   Gather3(f, kStart, grandparents))),
++                        parent_now);
++                    since = RotationBetween(parent_start, parent_now);
++                    aim = Select(turned, Rotate(since, aim), aim);
++                }
++                const auto target = Add(head, Scale(aim, length));
++                if (bend_reaction) {
++                    // The bend between this bone and the one above: the
++                    // tail toward the target, the head and the head above
++                    // turning the bone above back by the same torque.
++                    const auto error = Sub(target, x);
++                    const auto lever =
++                        Select(bend, length / Gather(f.Field(kLength), parents), Splat(0.0f));
++                    const auto across =
++                        Sub(error, Scale(parent_now, Dot(error, parent_now)));
++                    const auto head_lever = Splat(1.0f) + lever;
++                    const auto total = weight + head_weight * head_lever * head_lever +
++                                       above_weight * lever * lever + attract / squared;
++                    const auto step = Scale(error, Splat(1.0f) / total);
++                    const auto step_across = Scale(across, lever / total);
++                    x = Select(attracted, Add(x, Scale(step, weight)), x);
++                    head = Select(attracted, Sub(head, Scale(Add(step, step_across), head_weight)),
++                                  head);
++                    above = Select(attracted, Add(above, Scale(step_across, above_weight)), above);
++                } else if (head_reaction) {
++                    // The tail toward the target, the head away from it.
++                    const auto error = Sub(target, x);
++                    const auto total = weight + head_weight + attract / squared;
++                    x = Select(attracted, Add(x, Scale(error, weight / total)), x);
++                    head = Select(attracted, Sub(head, Scale(error, head_weight / total)), head);
++                } else {
++                    x = Select(attracted,
++                               Add(x, Scale(Sub(target, x),
++                                            weight / (weight + attract / squared))),
++                               x);
++                }
+                 // The tether to the chain's length.
+                 const auto anchor = Gather3(f, kHead, anchors);
+                 const auto reach = Sub(x, anchor);
+@@ -474,6 +588,12 @@ struct Lanes {
+                 x = Select(tethered, held, x);
+                 // The angle limit.
+                 const M limited = active & Flags(f, slots, kLimited);
++                if (current && Any(limited & turned)) {
++                    const M carried = limited & turned;
++                    for (const auto field : {kLimitXTurned, kLimitYTurned, kLimitZTurned, kPosedTurned}) {
++                        Scatter3(f, field, slots, carried, Rotate(since, Gather3(f, field, slots)));
++                    }
++                }
+                 for (int lane = 0; lane < kLanes && Any(limited); ++lane) {
+                     if (limited[lane] == 0) {
+                         continue;
+diff --git a/modules/gfx/src/renderer/spring_physics.cc b/modules/gfx/src/renderer/spring_physics.cc
+index e52a799..2bb4248 100644
+--- a/modules/gfx/src/renderer/spring_physics.cc
++++ b/modules/gfx/src/renderer/spring_physics.cc
+@@ -7,6 +7,7 @@
+ #include <cfloat>
+ #include <chrono>
+ #include <cmath>
++#include <cstdlib>
+ #include <cstring>
+ #include <map>
+ #include <numeric>
+@@ -280,6 +281,64 @@ constexpr float kSeatLinkVelocityShare = 0.9f;
+ // old form to the new after a change.
+ constexpr float kMinTierRate = 10.0f;
+ constexpr float kTierBlendSeconds = 0.2f;
++// Cloth jitter fixes under measurement (cloth-jitter-plan.md; environment
++// YSM_SPRING_FIX, a bit set read once; 0 steps as before). F1, the island's
++// chain stiffness: kFixCurrentTurn takes the attraction's target and the
++// angle limit's frame from the parent bone's direction after its own
++// corrections this substep instead of its direction at the substep's start;
++// kFixHeadReaction moves the bone's head by the attraction's reaction (its
++// inverse mass), kFixBendReaction moves the head and the head of the bone
++// above as the bend between the two bones does (no net force or torque);
++// kFixOneWayStrands keeps the bone length and bending of a strand without
++// lateral links from moving the bones above it, kFixOneWayCloth that of every
++// island bone. F2, link edges against
++// capsules: kFixEdgeDrape leaves a link whose ends both rest on the capsule
++// to their own contacts and lets any other link's chord sink by its sagitta;
++// kFixEdgeCarry moves the velocity reference with the push. kFixOffsetHead: a
++// joint whose head is not its parent particle's tail hangs from where the
++// parent's turn carries its head (a pinned head moved every substep) instead
++// of from that tail.
++constexpr uint32_t kFixCurrentTurn = 1u << 0;
++constexpr uint32_t kFixHeadReaction = 1u << 1;
++constexpr uint32_t kFixBendReaction = 1u << 2;
++constexpr uint32_t kFixOneWayStrands = 1u << 3;
++constexpr uint32_t kFixEdgeDrape = 1u << 4;
++constexpr uint32_t kFixEdgeCarry = 1u << 5;
++constexpr uint32_t kFixOneWayCloth = 1u << 6;
++constexpr uint32_t kFixOffsetHead = 1u << 7;
++// kFixOffsetCurrent: the offset head follows the parent's corrections within
++// the substep (Chain), not only its turn at the substep's start.
++constexpr uint32_t kFixOffsetCurrent = 1u << 8;
++// Diagnosis only: no link edges at all.
++constexpr uint32_t kFixNoEdges = 1u << 9;
++// kFixOffsetStrands: offset heads only for particles no lateral link ends at
++// (ribbons, bows, hair; a linked cloth column keeps hanging from the tail).
++constexpr uint32_t kFixOffsetStrands = 1u << 10;
++// kFixEdgeContact: a link edge's push registers a contact of the edge, so
++// the velocity pass stops its approach (no bounce).
++constexpr uint32_t kFixEdgeContact = 1u << 11;
++// kFixEdgeMoving: link edges only against capsules that moved more than
++// kEdgeStillMotion (model units) since the previous step.
++constexpr uint32_t kFixEdgeMoving = 1u << 12;
++constexpr float kEdgeStillMotion = 0.0025f;
++// kFixOffsetHead: a head this far (model units) from the parent particle's
++// animated tail is offset.
++constexpr float kOffsetHeadGap = 0.001f;
++// kFixEdgeDrape: a link wraps a capsule (both ends on it, kept out by their
++// own contacts) while the ends subtend at most acos of this at its axis;
++// wider, the capsule stands between the strands and the link keeps it out.
++// The chord's sagitta is allowed in full up to kEdgeSagittaCosine and fades
++// out by a right angle.
++constexpr float kEdgeWrapCosine = -0.5f;
++constexpr float kEdgeSagittaCosine = 0.5f;
++
++uint32_t SpringFixes() {
++    static const uint32_t fixes = [] {
++        const auto* value = std::getenv("YSM_SPRING_FIX");
++        return value != nullptr ? static_cast<uint32_t>(std::strtoul(value, nullptr, 0)) : 0u;
++    }();
++    return fixes;
++}
+ 
+ using Vec3 = std::array<float, 3>;
+ 
+@@ -959,7 +1018,10 @@ constexpr uint32_t kBackstopTailRadius = 101;
+ constexpr uint32_t kSeat = 102;
+ constexpr uint32_t kBackstopSeat = 103;
+ constexpr uint32_t kLinkBefore = 104;
+-constexpr uint32_t kValueCount = 107;
++// A fixed step (kFixOffsetHead): an offset head's place relative to its parent
++// bone's head, both as animated.
++constexpr uint32_t kHeadOffset = 107;
++constexpr uint32_t kValueCount = 110;
+ 
+ // A cloth island particle's words (SpringIsland::words), as its values: this
+ // step the particle whose head pins the chain (the root, or the first below a
+@@ -972,7 +1034,9 @@ constexpr uint32_t kNearFirst = 1;
+ constexpr uint32_t kNearCount = 2;
+ constexpr uint32_t kContactCollider = 3;
+ constexpr uint32_t kKept = 4;
+-constexpr uint32_t kWordCount = kKept + 4;
++// kFixOffsetStrands: the lateral links ending at the particle, this step.
++constexpr uint32_t kLinkEnds = kKept + 4;
++constexpr uint32_t kWordCount = kLinkEnds + 1;
+ 
+ // A cloth island particle's flags this step (SpringIsland::flags): whether it
+ // stepped, its head is pinned, it is held (HOLD), limited, has a backstop that
+@@ -984,6 +1048,10 @@ constexpr uint32_t kLimited = 1u << 3;
+ constexpr uint32_t kBackstop = 1u << 4;
+ constexpr uint32_t kBackstopActive = 1u << 5;
+ constexpr uint32_t kTouched = 1u << 6;
++// kFixOneWayStrands: the particle is an end of a lateral link.
++constexpr uint32_t kLinked = 1u << 7;
++// kFixOffsetHead: the pinned head is offset (moves with the parent's turn).
++constexpr uint32_t kOffsetHead = 1u << 8;
+ 
+ // The cloth island's particles field by field.
+ struct IslandFields {
+@@ -1672,7 +1740,7 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+         if (!same_springs || switched) {
+             auto& island = spring_island_;
+             // The plan's particles at their defaults, field by field.
+-            static_assert(kWordCount == kKept + SpringIslandParticle::kKeptContacts);
++            static_assert(kLinkEnds == kKept + SpringIslandParticle::kKeptContacts);
+             const auto count = static_cast<uint32_t>(plan->particles.size());
+             island.count = count;
+             island.stride = (count + kLaneAlign - 1) / kLaneAlign * kLaneAlign;
+@@ -2642,6 +2710,7 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+         const auto eased = kIslandEaseSpeed * substep_seconds;
+         const auto ease = rings ? eased : INFINITY;
+         const auto drift = Scale(velocity_estimate, 1.0f - kAirDrag);
++        const auto fixes = SpringFixes();
+         const auto setup_start = stats != nullptr ? std::chrono::steady_clock::now()
+                                                   : std::chrono::steady_clock::time_point{};
+         // The time since the previous call into a substep phase (statistics).
+@@ -2819,6 +2888,17 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+         for (auto& bound : island.chain_bounds) {
+             bound = {FLT_MAX, FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX, -FLT_MAX};
+         }
++        // kFixOffsetStrands: how many lateral links end at each particle.
++        if ((fixes & kFixOffsetStrands) != 0) {
++            std::fill_n(f.words.data() + size_t{kLinkEnds} * island.stride, island.stride, 0u);
++            for (const auto& link : plan.links) {
++                for (const auto slot : {link.a, link.b, link.c}) {
++                    if (slot != kPinned) {
++                        ++f.Word(kLinkEnds, slot);
++                    }
++                }
++            }
++        }
+         for (uint32_t slot = 0; slot < count; ++slot) {
+             const auto& particle = fixed[slot];
+             f.flags[slot] &= ~kLive;
+@@ -2835,9 +2915,22 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+                 continue;
+             }
+             const bool held_tail = tail.holding && held(index);
+-            const bool pinned_head = particle.parent == kPinned || !live(particle.parent);
+             const auto parent = particle.parent;
++            // kFixOffsetHead: a bone that does not hang from its parent
++            // particle's tail (it branches off the side of the bone above)
++            // hangs from where that bone carries its head, a pinned head the
++            // parent's turn moves every substep (Turn).
++            const bool offset_head =
++                (fixes & kFixOffsetHead) != 0 && parent != kPinned && live(parent) &&
++                ((fixes & kFixOffsetStrands) == 0 || f.Word(kLinkEnds, slot) == 0) &&
++                Length(Sub(animated.head, Add(f.Get(kHead, parent), Scale(f.Get(kPosed, parent),
++                                                                          f.At(kLength, parent))))) >
++                    kOffsetHeadGap;
++            const bool pinned_head = parent == kPinned || !live(parent) || offset_head;
+             f.Word(kAnchor, slot) = pinned_head ? slot : f.Word(kAnchor, parent);
++            if (offset_head) {
++                f.Set(kHeadOffset, slot, Sub(animated.head, f.Get(kHead, parent)));
++            }
+             auto target = animated;
+             sync(joint, target);
+             f.Set(kHead, slot, animated.head);
+@@ -2917,14 +3010,26 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+                 band > 0.0f && backstop &&
+                 kept(slot, SpringStats::kBackstop | (joint.backstop - 1));
+             f.flags[slot] = kLive | (held_tail ? kHeld : 0u) | (pinned_head ? kPinnedHead : 0u) |
+-                            (frame.limited ? kLimited : 0u) | (backstop ? kBackstop : 0u) |
+-                            (backstop_active ? kBackstopActive : 0u);
+-            // Where the bone may get to this step, and how far that is.
+-            const auto head = pinned_head ? animated.head : f.Get(kX, parent);
++                            (offset_head ? kOffsetHead : 0u) | (frame.limited ? kLimited : 0u) |
++                            (backstop ? kBackstop : 0u) | (backstop_active ? kBackstopActive : 0u);
++            // Where the bone may get to this step, and how far that is (an
++            // offset head about where the parent's swing carries it now).
++            auto carried = animated.head;
++            if (offset_head) {
++                const auto parent_head =
++                    pinned(parent) ? f.Get(kHead, parent) : f.Get(kX, fixed[parent].parent);
++                mat3 swing;
++                RotationBetween(f.Get(kPosed, parent),
++                                Normalize(Sub(f.Get(kX, parent), parent_head), f.Get(kPosed, parent)),
++                                swing);
++                carried = Add(parent_head, Rotate(swing, f.Get(kHeadOffset, slot)));
++            }
++            const auto head = offset_head ? carried : pinned_head ? animated.head : f.Get(kX, parent);
+             const auto head_next =
+-                pinned_head ? animated.head
+-                            : Add(f.Get(kX, parent),
+-                                  Scale(f.Get(kVelocity, parent), step));
++                offset_head  ? Add(carried, Scale(f.Get(kVelocity, parent), step))
++                : pinned_head ? animated.head
++                              : Add(f.Get(kX, parent),
++                                    Scale(f.Get(kVelocity, parent), step));
+             const auto tail_next = Add(x, Scale(velocity, step));
+             const auto slack = kIslandMargin + Length(gravity) * step * step;
+             f.At(kReach, slot) = slack + std::max(Length(Sub(head_next, head)),
+@@ -3024,6 +3129,17 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+             }
+             f.At(kFront, slot) = front;
+         }
++        // kFixOneWayStrands: the ends of lateral links (cloth pieces) keep
++        // moving the bones above them.
++        if ((fixes & kFixOneWayStrands) != 0) {
++            for (const auto& link : plan.links) {
++                for (const auto slot : {link.a, link.b, link.c}) {
++                    if (slot != kPinned) {
++                        f.flags[slot] |= kLinked;
++                    }
++                }
++            }
++        }
+ 
+         // The pairs of chains whose bounds overlap this step whose own bounds
+         // overlap and whose bones are in reach of each other at its start;
+@@ -3190,7 +3306,8 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+                 const auto head_before = head;
+                 auto x = f.Get(kX, slot);
+                 const auto before = x;
+-                pull(head, head_mass(slot), x, f.At(kInverseMass, slot), f.At(kLength, slot), 0.0f);
++                pull(head, (fixes & kFixOneWayCloth) != 0 ? 0.0f : head_mass(slot), x,
++                     f.At(kInverseMass, slot), f.At(kLength, slot), 0.0f);
+                 put(head_spot, head);
+                 f.Set(kX, slot, x);
+                 carry(slot, before, kDistanceVelocityShare);
+@@ -3207,7 +3324,7 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+             };
+             clock.Switch(SpringProfile::kIslandChain);
+             WithLanes([&]<typename L>() {
+-                L::Chain(f, fixed, plan.island_chains, substep_squared, limit);
++                L::Chain(f, fixed, plan.island_chains, substep_squared, fixes, limit);
+             });
+             // Lateral links: a toward the point between b and c, by the
+             // inverse masses and the point's shares, kIslandLinkStiffness of
+@@ -3471,8 +3588,19 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+             // mode): a link between two tails outside a capsule still keeps
+             // out of it; its ends move by their shares and inverse masses.
+             const auto link_edge = [&](uint32_t index, uint32_t k) {
++                if ((fixes & kFixNoEdges) != 0) {
++                    return;
++                }
+                 const auto& link = plan.links[index];
+                 const auto& near = island.near[k];
++                // kFixEdgeMoving: a capsule the animation holds still this
++                // step cannot walk into the cloth between two strands; the
++                // tails' own contacts keep the cloth off it.
++                if ((fixes & kFixEdgeMoving) != 0 &&
++                    std::max(Length(Sub(near.head, near.old_head)),
++                             Length(Sub(near.tail, near.old_tail))) < kEdgeStillMotion) {
++                    return;
++                }
+                 const bool has_c = link.c != kPinned;
+                 const auto b_share = has_c ? 1.0f - link.share : 1.0f;
+                 const auto c_share = has_c ? link.share : 0.0f;
+@@ -3512,12 +3640,51 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+                 if (!(depth > 0.0f) || !(total > 0.0f)) {
+                     return;
+                 }
+-                const auto lambda = depth / std::max(total, kIslandMinLever);
+-                f.Set(kX, link.a, Add(f.Get(kX, link.a), Scale(normal, a_mass * g0 * lambda)));
+-                f.Set(kX, link.b, Add(f.Get(kX, link.b), Scale(normal, b_mass * g1 * lambda)));
++                auto push = depth;
++                if ((fixes & kFixEdgeDrape) != 0) {
++                    // The link's ends against the capsule's axis at the
++                    // substep's end: both resting on it (within the band)
++                    // short of a wrap, their own contacts hold the cloth;
++                    // else the chord sinks by its sagitta, and by the deeper
++                    // end's depth, before the link pushes.
++                    const auto b0 = Lerp(near.old_head, near.head, sweep_to);
++                    const auto b1 = Lerp(near.old_tail, near.tail, sweep_to);
++                    const auto a_offset = Sub(a_x, ClosestOnSegment(a_x, b0, b1));
++                    const auto end_offset = Sub(end, ClosestOnSegment(end, b0, b1));
++                    const auto a_depth = reach - Length(a_offset);
++                    const auto end_depth = reach - Length(end_offset);
++                    const auto cosine =
++                        Dot(Normalize(a_offset, normal), Normalize(end_offset, normal));
++                    if (a_depth > -band && end_depth > -band && cosine > kEdgeWrapCosine) {
++                        return;
++                    }
++                    const auto sagitta =
++                        reach * (1.0f - std::sqrt(std::max(0.0f, 0.5f + 0.5f * cosine))) *
++                        std::clamp(cosine / kEdgeSagittaCosine, 0.0f, 1.0f);
++                    push = depth - std::max({a_depth, end_depth, 0.0f}) - sagitta;
++                    if (!(push > 0.0f)) {
++                        return;
++                    }
++                }
++                const auto lambda = push / std::max(total, kIslandMinLever);
++                const auto a_move = Scale(normal, a_mass * g0 * lambda);
++                const auto b_move = Scale(normal, b_mass * g1 * lambda);
++                f.Set(kX, link.a, Add(f.Get(kX, link.a), a_move));
++                f.Set(kX, link.b, Add(f.Get(kX, link.b), b_move));
+                 if (has_c) {
+                     f.Set(kX, link.c, Add(f.Get(kX, link.c), Scale(normal, c_mass * g2 * lambda)));
+                 }
++                if ((fixes & kFixEdgeCarry) != 0) {
++                    // The push moves the velocity reference along: it does
++                    // not turn into velocity.
++                    f.Set(kVelocityFrom, link.a, Add(f.Get(kVelocityFrom, link.a), a_move));
++                    f.Set(kVelocityFrom, link.b, Add(f.Get(kVelocityFrom, link.b), b_move));
++                    if (has_c) {
++                        f.Set(kVelocityFrom, link.c,
++                              Add(f.Get(kVelocityFrom, link.c),
++                                  Scale(normal, c_mass * g2 * lambda)));
++                    }
++                }
+                 const auto moving = surface_of(near, shares.q);
+                 rub(link.a, normal, moving);
+                 rub(link.b, normal, moving);
+@@ -3525,6 +3692,24 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+                     rub(link.c, normal, moving);
+                 }
+                 mark(link.a, normal, near.index);
++                if ((fixes & kFixEdgeContact) != 0) {
++                    // A contact of the edge (its point between a and the
++                    // nearer of b and c): the velocity pass stops it
++                    // approaching the capsule, so the push does not bounce.
++                    island.contacts.push_back(
++                        {.a0 = link.a,
++                         .a1 = has_c && link.share > 0.5f ? link.c : link.b,
++                         .b0 = kPinned,
++                         .b1 = kPinned,
++                         .s = shares.p,
++                         .t = 1.0f,
++                         .normal = normal,
++                         .surface = moving,
++                         .pair = false,
++                         .one_sided = false,
++                         .resting = false});
++                    island.contact_keys.push_back(link.a);
++                }
+             };
+             WithLanes([&]<typename L>() {
+                 L::Collide(f, fixed, plan.island_colliders, island.near, sweep_from, sweep_to,
+diff --git a/modules/test/src/spring_physics_test.cc b/modules/test/src/spring_physics_test.cc
+index ac3e6a1..0d07c3b 100644
+--- a/modules/test/src/spring_physics_test.cc
++++ b/modules/test/src/spring_physics_test.cc
+@@ -1600,6 +1600,171 @@ TEST(SpringPhysicsTest, AClothIslandStripKeepsItsLengthAtAnyRate) {
+     }
+ }
+ 
++// Four laterally linked cloth strands of three 0.1 bones hang 0.04 apart over
++// a horizontal capsule (a seated thigh along Z, radius 0.07; tails 0.02):
++// their tails come to rest on it, and the links between neighbours cross it
++// by their chords' sagitta. The links leave the tails resting on the capsule
++// to their own contacts: at 60 and 144 fps, a second after three seconds of
++// settling, no tail moves faster than 0.02 blocks/s.
++TEST(SpringPhysicsTest, ALinkedStripRestingOnACapsuleStaysStill) {
++    InitCpuInfo();
++    std::vector<ChainSpec> chains;
++    for (int chain = 0; chain < 4; ++chain) {
++        ChainSpec spec;
++        spec.cloth_group = 2;
++        spec.stiffness = 0.5f;
++        for (int k = 0; k <= 3; ++k) {
++            spec.points.push_back({0.04f * (static_cast<float>(chain) - 1.5f), 1.25f - 0.1f * k, 0.0f});
++        }
++        chains.push_back(spec);
++    }
++    auto model = MakeChains(chains, 0.02f);
++    const auto thigh = static_cast<uint32_t>(model.bones.size());
++    auto& bone = model.bones.emplace_back();
++    bone.name = "thigh";
++    bone.parent = "root";
++    bone.pivot = {0, 16, 0};
++    bone.rotate = {0, 0, 0};
++    const auto capsule = static_cast<uint32_t>(model.springs->colliders.size());
++    model.springs->colliders.push_back(
++        model_proto::SpringCollider(thigh, {0, 1.0f, -0.2f}, {0, 1.0f, 0.2f}, 0.07f));
++    for (auto& chain : model.springs->chains) {
++        chain.colliders = {capsule};
++    }
++    // Bones 1-3: the first strand's, 4-6 the second's, ...
++    for (uint32_t chain = 0; chain + 1 < 4; ++chain) {
++        for (uint32_t k = 0; k < 3; ++k) {
++            model.springs->links.push_back(
++                model_proto::SpringLink(1 + chain * 3 + k, 1 + (chain + 1) * 3 + k, 0.04f));
++        }
++    }
++    for (const auto rate : {60.0f, 144.0f}) {
++        SpringHarness harness(model);
++        ASSERT_NE(harness.Baked(), nullptr);
++        gfx::renderer::SpringStats stats;
++        harness.SetSpringStats(&stats);
++        const auto seconds = 1.0f / rate;
++        const auto settle = static_cast<int>(3.0f * rate);
++        std::vector<Vec3> previous;
++        float fastest = 0.0f;
++        float lowest = 1e9f;
++        for (int i = 0; i < settle + static_cast<int>(rate); ++i) {
++            const auto frame = Frame(seconds);
++            ASSERT_TRUE(harness.Step(&frame));
++            std::vector<Vec3> tails;
++            for (int chain = 0; chain < 4; ++chain) {
++                for (int k = 0; k < 3; ++k) {
++                    const auto tail = harness.Posed(static_cast<size_t>(1 + chain * 3 + k),
++                                                    chains[chain].points[k + 1]);
++                    lowest = std::min(lowest, tail[1]);
++                    tails.push_back(tail);
++                }
++            }
++            if (i > settle) {
++                for (size_t k = 0; k < tails.size(); ++k) {
++                    fastest = std::max(fastest, std::hypot(tails[k][0] - previous[k][0],
++                                                           tails[k][1] - previous[k][1],
++                                                           tails[k][2] - previous[k][2]) /
++                                                    seconds);
++                }
++            }
++            previous = tails;
++        }
++        uint32_t contact_steps = 0;
++        for (const auto& joint : stats.joints) {
++            contact_steps += joint.contact_steps;
++        }
++        std::printf("linked strip resting on a capsule at %.0f fps: fastest tail %.4f blocks/s "
++                    "after 3 s, lowest tail %.3f, %u contact steps\n",
++                    rate, fastest, lowest, contact_steps);
++        EXPECT_LT(lowest, 1.0f);  // draped over the capsule's sides
++        EXPECT_LT(fastest, 0.02f);
++    }
++}
++
++// A cape strand of four bones and a ribbon of three hanging off its third
++// bone, as endminf's left cape and ribbon (pifeng_L_a, piaodai_b): the
++// ribbon's root bone sits on the cape bone near its head, so the ribbon's
++// first joint hangs from a point 4.7 cm off the cape joint's tail, the joint
++// above it. Held still for three seconds at 60 and 144 fps, a second later no
++// tail moves faster than 0.02 blocks/s.
++TEST(SpringPhysicsTest, AnIslandChainAtRestStaysStill) {
++    InitCpuInfo();
++    model_proto::GeoModel model;
++    auto& springs = model.springs.emplace();
++    springs.chains.resize(2);
++    const auto add_bone = [&](const std::string& name, const std::string& parent, const Vec3& pivot) {
++        auto& bone = model.bones.emplace_back();
++        bone.name = name;
++        if (!parent.empty()) {
++            bone.parent = parent;
++        }
++        bone.pivot = {pivot[0] * 16, pivot[1] * 16, pivot[2] * 16};
++        bone.rotate = {0, 0, 0};
++    };
++    const auto add_joint = [&](const Vec3& tail, float stiffness, float drag, float gravity,
++                               uint32_t chain, uint32_t group) {
++        auto& joint = springs.joints.emplace_back(model_proto::SpringJoint(
++            static_cast<uint32_t>(model.bones.size() - 1), {tail[0], tail[1], tail[2]}, 0.033f,
++            stiffness, drag, gravity, {0, -1, 0}, chain));
++        joint.cloth_group = group;
++    };
++    add_bone("root", "", {0, 0, 0});
++    add_bone("cape", "root", {-0.099f, 1.628f, -0.144f});
++    const std::vector<Vec3> points{{-0.115f, 1.495f, -0.14f}, {-0.148f, 1.314f, -0.134f},
++                                   {-0.192f, 1.135f, -0.126f}, {-0.24f, 0.941f, -0.117f},
++                                   {-0.283f, 0.768f, -0.11f}};
++    std::string parent = "cape";
++    for (int k = 0; k < 4; ++k) {
++        const auto name = "a" + std::to_string(k);
++        add_bone(name, parent, points[k]);
++        add_joint(points[k + 1], 2.114f, 0.7f, 0.396f, 0, k < 3 ? 2u : 0u);
++        parent = name;
++    }
++    add_bone("ribbon", "a2", {-0.247f, 1.13f, -0.093f});
++    const std::vector<Vec3> strand{{-0.278f, 0.965f, -0.102f}, {-0.287f, 0.84f, -0.112f},
++                                   {-0.296f, 0.731f, -0.116f}, {-0.303f, 0.625f, -0.119f}};
++    parent = "ribbon";
++    for (int k = 0; k < 3; ++k) {
++        const auto name = "b" + std::to_string(k);
++        add_bone(name, parent, strand[k]);
++        add_joint(strand[k + 1], 1.454f, 0.58f, 0.33f, 1, 0);
++        parent = name;
++    }
++    for (const auto rate : {60.0f, 144.0f}) {
++        SpringHarness harness(model);
++        ASSERT_NE(harness.Baked(), nullptr);
++        const auto seconds = 1.0f / rate;
++        const auto settle = static_cast<int>(3.0f * rate);
++        std::vector<Vec3> previous;
++        float fastest = 0.0f;
++        for (int i = 0; i < settle + static_cast<int>(rate); ++i) {
++            const auto frame = Frame(seconds);
++            ASSERT_TRUE(harness.Step(&frame));
++            std::vector<Vec3> tails;
++            for (int k = 0; k < 4; ++k) {
++                tails.push_back(harness.Posed(static_cast<size_t>(2 + k), points[k + 1]));
++            }
++            for (int k = 0; k < 3; ++k) {
++                tails.push_back(harness.Posed(static_cast<size_t>(7 + k), strand[k + 1]));
++            }
++            if (i > settle) {
++                for (size_t k = 0; k < tails.size(); ++k) {
++                    fastest = std::max(fastest, std::hypot(tails[k][0] - previous[k][0],
++                                                           tails[k][1] - previous[k][1],
++                                                           tails[k][2] - previous[k][2]) /
++                                                    seconds);
++                }
++            }
++            previous = tails;
++        }
++        std::printf("cape strand with a ribbon off its side at %.0f fps: fastest tail %.4f "
++                    "blocks/s after 3 s\n",
++                    rate, fastest);
++        EXPECT_LT(fastest, 0.02f);
++    }
++}
++
+ // Cloth metrics of an imported model (YSM_SPRING_REPLAY_MODEL, as
+ // ReplayImportedModel) through scripted body motions: idle, walk, stop, run
+ // start, a 180° turn in 0.25 s, a sudden stop, a jump and its landing, at 30,

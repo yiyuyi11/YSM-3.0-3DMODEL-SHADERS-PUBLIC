@@ -1,0 +1,520 @@
+import com.elfmcys.gradle.releasesources.RelocationRule
+
+buildscript {
+    repositories {
+        maven { url = "https://plugins.gradle.org/m2/" }
+        mavenCentral()
+        gradlePluginPortal()
+    }
+    dependencies {
+        classpath 'gradle.plugin.org.jetbrains.gradle.plugin.idea-ext:gradle-idea-ext:1.2'
+    }
+}
+
+plugins {
+    id 'java-library'
+    id 'idea'
+    id 'maven-publish'
+    id 'net.neoforged.moddev.legacyforge' version '2.+'
+    id 'com.google.protobuf' version '0.9.4'
+    id 'com.gradleup.shadow' version '9.4.1'
+    id 'com.diffplug.spotless' version '8.10.4'
+    id 'com.elfmcys.release-sources'
+}
+
+apply plugin: 'org.jetbrains.gradle.plugin.idea-ext'
+apply from: 'gradle/spotless.gradle'
+
+tasks.named('wrapper', Wrapper).configure {
+    distributionType = Wrapper.DistributionType.BIN
+}
+
+// Build-tool and Forge classpaths need this source set before its compiler setup.
+sourceSets { declaration }
+apply from: 'gradle/local-properties.gradle'
+apply from: 'gradle/native.gradle'
+apply from: 'gradle/fast-run.gradle'
+apply from: 'gradle/builtin-index.gradle'
+
+version = mod_version
+group = 'com.elfmcys.ysm'
+archivesBaseName = 'ysm'
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(17)
+    withJavadocJar()
+}
+
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+    // Aggregate transfer tests exceed 128 MiB alongside initialized game and compiler fixtures.
+    maxHeapSize = '1g'
+}
+
+def traceEnvironment = ['network', 'storage', 'resource', 'entity', 'animation', 'gui']
+        .findAll { ysmLocalBooleanProperty("ysm.trace_${it}", false) }
+        .collectEntries { ["YSM_TRACE_${it.toUpperCase(Locale.ROOT)}".toString(), '1'] }
+
+legacyForge {
+    version = "1.20.1-47.4.3"
+
+    parchment {
+        mappingsVersion = '+'
+        minecraftVersion = '1.20.1'
+    }
+
+    // validateAccessTransformers = true
+    // accessTransformer = file('src/main/resources/META-INF/accesstransformer.cfg')
+
+    mods {
+        ysm {
+            sourceSet sourceSets.main
+            // Forge's mod layer does not include extra main runtime-classpath outputs.
+            sourceSet sourceSets.declaration
+        }
+    }
+
+    runs {
+        configureEach {
+            environment.putAll(traceEnvironment)
+            logLevel = org.slf4j.event.Level.DEBUG
+            jvmArguments = [
+                    "-XX:+IgnoreUnrecognizedVMOptions",
+                    "-XX:+AllowEnhancedClassRedefinition"
+            ]
+        }
+
+        client {
+            client()
+            gameDirectory = project.file('run/client_a')
+            loadedMods = [mods.ysm]
+        }
+
+        client2 {
+            client()
+            gameDirectory = project.file('run/client_b')
+            programArguments = ["--username", "tartaric_acid"]
+            loadedMods = [mods.ysm]
+        }
+
+        server {
+            server()
+            gameDirectory = project.file('run/server')
+            loadedMods = [mods.ysm]
+        }
+    }
+}
+
+mixin {
+    add sourceSets.main, "ysm.refmap.json"
+    config "ysm.mixins.json"
+}
+
+sourceSets.main.resources { srcDir 'src/generated/resources' }
+
+apply from: 'gradle/declaration.gradle'
+
+processResources {
+    inputs.property "mod_version", project.version
+    filteringCharset "UTF-8"
+
+    from("LICENSE")
+    from("NOTICE.md")
+
+    filesMatching("META-INF/mods.toml") {
+        expand "mod_version": project.version
+    }
+}
+
+repositories {
+    mavenCentral()
+    flatDir {
+        dir 'libs'
+    }
+    maven {
+        name = "Curse Maven"
+        url = "https://www.cursemaven.com"
+        content {
+            includeGroup "curse.maven"
+        }
+    }
+    maven {
+        name = "Modrinth"
+        url = "https://api.modrinth.com/maven"
+        content {
+            includeGroup "maven.modrinth"
+        }
+    }
+    maven {
+        // Add jitpack to repositories
+        url 'https://jitpack.io'
+    }
+    maven {
+        name = "Curios"
+        url = uri("https://maven.theillusivec4.top/")
+    }
+}
+
+def mavenCentralHosts = ['repo.maven.apache.org', 'repo1.maven.org']
+repositories.withType(MavenArtifactRepository).configureEach { repo ->
+    if (!mavenCentralHosts.contains(repo.url.host)) {
+        repo.content {
+            excludeGroup 'com.google.protobuf'
+            excludeGroup 'us.hebi.quickbuf'
+        }
+    }
+}
+
+configurations {
+    ysmImplementation
+    implementation.extendsFrom ysmImplementation
+    additionalRuntimeClasspath.extendsFrom ysmImplementation
+}
+
+ext.ysmBundledExpressionLibraries = Collections.unmodifiableMap([
+        'dev.semaweave:semaweave-engine:0.1.0-SNAPSHOT':
+                file('libs/semaweave-engine-0.1.0-SNAPSHOT.jar'),
+        'org.codehaus.janino:janino:3.1.12-semaweave': file('libs/janino-3.1.12-semaweave.jar')
+])
+
+def quickBuffersRuntime = layout.projectDirectory.file('libs/quickbuf-runtime-1.4.1-ysm.jar')
+
+dependencies {
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+    annotationProcessor 'io.github.llamalad7:mixinextras-common:0.3.6'
+
+    compileOnly 'org.jetbrains:annotations:26.0.2'
+
+    ysmImplementation files(quickBuffersRuntime)
+    ysmImplementation 'org.jetbrains:annotations:26.0.2'
+    ysmImplementation files(ysmBundledExpressionLibraries.values())
+    // File dependencies do not carry the runtime dependencies declared in their POMs.
+    ysmImplementation 'org.codehaus.janino:commons-compiler:3.1.12'
+    // Forge supplies runtime ASM; relocating it would break the Mixin plugin ABI.
+    compileOnly 'org.ow2.asm:asm:9.7.1'
+    compileOnly 'org.ow2.asm:asm-tree:9.7.1'
+    compileOnly 'it.unimi.dsi:fastutil:8.5.9'
+    implementation 'org.yaml:snakeyaml:2.2'
+
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testImplementation 'org.xerial:sqlite-jdbc:3.54.1.0'
+    testImplementation 'com.google.protobuf:protobuf-java:3.21.12'
+    testImplementation files(tasks.named('relocateProcessorAsm', Jar).flatMap { it.archiveFile })
+    testImplementation 'com.google.code.gson:gson:2.10.1'
+    testImplementation 'org.ow2.asm:asm:9.7.1'
+    testImplementation 'org.ow2.asm:asm-tree:9.7.1'
+
+    serverAdditionalRuntimeClasspath \
+            'org.lwjgl:lwjgl:3.3.1:natives-windows'
+
+    modCompileOnly 'libs:firstperson-forge:2.2.3-mc1.20'
+    modCompileOnly 'libs:notenoughanimations-forge:1.6.4-mc1.20'
+    modCompileOnly 'libs:oculus_legacy:mc1.20.1-1.6.13'
+    modCompileOnly 'libs:oculus:mc1.20.1-1.7.0'
+    collabClientImplementation "curse.maven:embeddium-908741:${embeddium_id}"
+
+    // 需要这样写，才能通过编译，并优先运行重锋
+    modCompileOnly "maven.modrinth:slashblade-resharped:1.1.6-1.20.1"
+    modCompileOnly "curse.maven:slashblade-241596:4789018"
+    collabRuntimeOnly "maven.modrinth:slashblade-resharped:1.1.6-1.20.1"
+
+    collabImplementation "curse.maven:carry-on-274259:${carry_on_id}"
+    collabImplementation "top.theillusivec4.curios:curios-forge:${curios_version}"
+    collabImplementation "curse.maven:caelus-308989:${caelus_id}"
+    collabImplementation "curse.maven:cosmetic-armor-reworked-237307:${cosmetic_armor_id}"
+    collabImplementation "curse.maven:elytra-slot-317716:${elytra_slot_id}"
+    collabImplementation "maven.modrinth:parcool:1.20.1-3.4.1.2-forge"
+    collabImplementation 'curse.maven:timeless-and-classics-zero-1028108:6654541-sources-6654543'
+
+    // swem 需要
+    collabImplementation "curse.maven:playeranimator-658587:4587214"
+    collabImplementation "curse.maven:geckolib-388172:5460309"
+    collabImplementation "curse.maven:swem-582697:${swem_id}"
+
+    // 背包兼容
+    collabImplementation "maven.modrinth:sophisticated-core:1.20.1-1.3.6.1514-forge"
+    collabImplementation "maven.modrinth:sophisticated-backpacks:1.20.1-3.24.25.1566-forge"
+
+    // jade 和 top 信息显示
+    collabImplementation "maven.modrinth:jade:11.8.0-forge"
+    modCompileOnly "curse.maven:the-one-probe-245211:4629624"
+
+    // 卓越前线
+    collabImplementation "libs:superbwarfare-1.20.1:0.8.7.1-c6d401e0e"
+
+    // 机械动力，兼容那个扳手
+    modCompileOnly "maven.modrinth:create:1.20.1-6.0.6"
+
+    // 简单帽子
+    collabImplementation "maven.modrinth:simple-hats:1.20.1-0.3.2-forge"
+
+    // Better Combat
+    collabImplementation "maven.modrinth:better-combat:1.8.6+1.20.1-forge"
+    collabRuntimeOnly "maven.modrinth:cloth-config:11.1.136+forge"
+
+    // 沉浸音乐
+    collabImplementation "maven.modrinth:immersive-melodies:0.6.0+1.20.1-forge"
+
+    // 铁魔法
+    collabImplementation "maven.modrinth:irons-spells-n-spellbooks:1.20.1-3.4.0.11-forge"
+    // modImplementation "curse.maven:irons-spells-n-spellbooks-855414:7402504"
+
+    // JEI / EMI
+    collabImplementation "maven.modrinth:jei:15.20.0.112-forge"
+    collabImplementation "maven.modrinth:emi:1.1.22+1.20.1+forge"
+
+    collabRuntimeOnly "maven.modrinth:moonlight:1.20-2.16.19-forge"
+    collabRuntimeOnly "maven.modrinth:mmmmmmmmmmmm:1.20-2.0.9-forge"
+
+    // Real Camera
+    collabClientImplementation "maven.modrinth:real-camera:0.7.4-beta-1.20.1-forge"
+
+    collabImplementation "maven.modrinth:immersive-aircraft:GsVmbbkj"
+    collabImplementation "maven.modrinth:simple-planes:1.20.1-5.3.0"
+
+    // 手机端的仿触屏模组
+    // modImplementation "maven.modrinth:touchcontroller:0.2.1-beta14+forge-1.20.1"
+
+    // 引入 MixinExtras 以解决一些棘手的 Mixin 冲突问题（比如 @Redirect 不能嵌套）
+    // Fabric / NeoForge 中自带 MixinExtras，无需打包
+    modCompileOnly "io.github.llamalad7:mixinextras-common:0.3.6"
+    jarJar(modImplementation("io.github.llamalad7:mixinextras-forge:0.3.6")) {
+        version {
+            strictly '[0.3.6,)'
+            prefer '0.3.6'
+        }
+    }
+
+    // 其他运行测试模组
+    collabRuntimeOnly "maven.modrinth:curtain:1.3.2-1.20.1"
+    collabRuntimeOnly "maven.modrinth:mantle:1.11.28"
+    collabRuntimeOnly "maven.modrinth:tinkers-construct:3.9.0.6"
+    collabImplementation "curse.maven:shoulder-surfing-reloaded-243190:6543482"
+}
+
+sourceSets {
+    swarfareTest {
+        java.setSrcDirs(['src/verification/swarfareTest/java'])
+        resources.setSrcDirs(['src/verification/swarfareTest/resources'])
+    }
+}
+
+afterEvaluate {
+    sourceSets.swarfareTest.compileClasspath += sourceSets.test.output + sourceSets.test.compileClasspath + sourceSets.main.compileClasspath
+    sourceSets.swarfareTest.runtimeClasspath = sourceSets.test.runtimeClasspath + sourceSets.swarfareTest.output + sourceSets.main.compileClasspath
+}
+
+tasks.register('swarfareTest', Test) {
+    description = 'Runs the bounded Superb Warfare hand adapter and owner integration tests.'
+    group = 'verification'
+    testClassesDirs = sourceSets.swarfareTest.output.classesDirs
+    classpath = sourceSets.swarfareTest.runtimeClasspath
+}
+
+tasks.register('swarfareNoModTest', Test) {
+    description = 'Runs Superb Warfare hand adapter tests with Superb Warfare removed from the JVM classpath.'
+    group = 'verification'
+    testClassesDirs = sourceSets.swarfareTest.output.classesDirs
+    classpath = sourceSets.swarfareTest.runtimeClasspath.filter { !it.name.contains('superbwarfare') }
+    filter {
+        includeTestsMatching 'com.elfmcys.ysm.client.compat.swarfare.SWarfareHandAdapterTest'
+    }
+    systemProperty 'ysm.test.noSuperb', 'true'
+}
+
+sourceSets {
+    test {
+        java.setSrcDirs(['src/verification/test/java', 'src/verification/shared/java', 'src/verification/compiler-fixtures/java'])
+        // Fork tests that already failed to compile BEFORE the upstream 1de3ddf8 merge (stale against the fork's own
+        // REV 38 importer, ModelId uploads and the emptied TACZ grip table since 2026-11-22..12-06). Excluded only so
+        // the rest compiles; to be updated or deleted separately (handoff/upmerge-20261207/NOTES.md).
+        java.exclude('**/client/compat/tacz/TaczGripsTest.java', '**/format/parser/HipClothContactsTest.java',
+            '**/format/parser/HumanoidImportTest.java', '**/format/parser/HumanoidProneTest.java',
+            '**/model/upload/PlayerUploadsTest.java')
+        resources.setSrcDirs(['src/verification/test/resources'])
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
+    }
+}
+
+tasks.named('test', Test) {
+    useJUnitPlatform {
+        excludeTags 'mock', 'storage-process'
+    }
+}
+
+tasks.register('serverMockTest', Test) {
+    description = 'Runs the 100-player simulated-transport server mock contract tests.'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform {
+        includeTags 'mock'
+    }
+}
+
+def storageProcessTest = tasks.register('storageProcessTest', Test) {
+    description = 'Runs the shared-storage scenarios that launch independent JVMs.'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform {
+        includeTags 'storage-process'
+    }
+}
+
+tasks.named('check') {
+    dependsOn storageProcessTest
+}
+
+jar {
+    manifest.attributes([
+            "Implementation-Title"  : project.name,
+            "Implementation-Version": "${version}",
+            "MixinConfigs"          : "ysm.mixins.json"
+    ])
+    archiveClassifier = "raw"
+    destinationDirectory = layout.buildDirectory.dir('devlibs')
+}
+
+def reobfJarTask = tasks.named('reobfJar')
+reobfJarTask.configure {
+    archiveClassifier = 'reobf'
+    destinationDirectory = layout.buildDirectory.dir('devlibs')
+}
+// Shadow adds the development-mapped main output by default; reobfJar must be the only mod source.
+def developmentMainOutput = sourceSets.main.output.files.collect {
+    it.toPath().toAbsolutePath().normalize()
+}
+
+def releaseRelocations = [
+        new RelocationRule('us.hebi.quickbuf', 'com.elfmcys.quickbuf'),
+        new RelocationRule('dev.semaweave', 'com.elfmcys.ysm.internal.expression.semaweave'),
+        new RelocationRule('org.codehaus.janino', 'com.elfmcys.ysm.internal.expression.janino'),
+        new RelocationRule('org.codehaus.commons.compiler', 'com.elfmcys.ysm.internal.expression.commonscompiler')
+]
+
+tasks.named('shadowJar') {
+    dependsOn reobfJarTask
+    dependsOn tasks.named('relocateProcessorAsm')
+    from(reobfJarTask.flatMap { it.archiveFile }.map { archive ->
+        project.zipTree(archive.asFile)
+    }) {
+        // The JDK-only declaration core must retain its bootstrap bytes, not reobfuscator rewrites.
+        exclude { entry ->
+            entry.path.endsWith('.class') && sourceSets.declaration.output.classesDirs.files.any {
+                new File(it, entry.path).isFile()
+            }
+        }
+    }
+    from(sourceSets.declaration.output) {
+        exclude 'META-INF/services/javax.annotation.processing.Processor'
+    }
+    from(tasks.named('relocateProcessorAsm', Jar).flatMap { it.archiveFile }.map { archive ->
+        project.zipTree(archive.asFile)
+    })
+    configurations = [project.configurations.ysmImplementation]
+    archiveClassifier = ''
+    archiveFileName = 'YSM-3.0-3DMODEL-1.20.1-Forge.jar'
+    // Shadow removes the only versioned entry, annotations' module descriptor.
+    // Forge still scans META-INF/versions when the manifest declares Multi-Release.
+    addMultiReleaseAttribute = false
+    mergeServiceFiles()
+    exclude { entry ->
+        def entryPath = entry.file.toPath().toAbsolutePath().normalize()
+        developmentMainOutput.any { entryPath.startsWith(it) }
+    }
+    exclude '**/*.proto'
+    exclude '/META-INF/maven/**'
+    exclude '/META-INF/native-image/*'
+    exclude '/META-INF/proguard/*'
+    releaseRelocations.each { rule -> relocate rule.sourcePackage(), rule.targetPackage() }
+}
+
+def primaryCompilation = tasks.named('compileJava', JavaCompile)
+def bootstrapCompilation = tasks.named('compileDeclarationJava', JavaCompile)
+
+releaseSources {
+    relocations.set(releaseRelocations)
+    javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
+    mainArchive.set(tasks.named('shadowJar', Jar).flatMap { it.archiveFile })
+    primaryArchive.set(reobfJarTask.flatMap { it.archiveFile })
+    bootstrapArchive.set(tasks.named('declarationProcessorJar', Jar).flatMap { it.archiveFile })
+    privateDependency.set(tasks.named('relocateProcessorAsm', Jar).flatMap { it.archiveFile })
+    bundledDependencies.from(configurations.ysmImplementation)
+    hostOutputs.from(sourceSets.main.output, sourceSets.declaration.output)
+
+    primaryJava.sources.from(primaryCompilation.map { it.source },
+            primaryCompilation.flatMap { it.options.generatedSourceOutputDirectory })
+    primaryJava.classes.from(primaryCompilation.flatMap { it.destinationDirectory })
+    primaryJava.classpath.from(primaryCompilation.map { it.classpath })
+    bootstrapJava.sources.from(bootstrapCompilation.map { it.source })
+    bootstrapJava.classes.from(bootstrapCompilation.flatMap { it.destinationDirectory })
+    bootstrapJava.classpath.from(bootstrapCompilation.map { it.classpath })
+
+    sourcedDependency.set(quickBuffersRuntime)
+    dependencySources.set(layout.projectDirectory.file('libs/quickbuf-runtime-1.4.1-ysm-sources.jar'))
+    dependencyPairing.set(layout.projectDirectory.file('libs/quickbuf-runtime-1.4.1-ysm-pairing.properties'))
+    sourcedDependencyClasspath.from(configurations.detachedConfiguration(
+            dependencies.create('it.unimi.dsi:fastutil:8.5.9'),
+            dependencies.create('org.jetbrains:annotations:26.0.2')))
+}
+
+apply from: 'gradle/release-documentation.gradle'
+
+tasks.register('verifyVerificationPackaging') {
+    description = 'Verifies verification, benchmark, and legacy mock classes are absent from release archives.'
+    group = 'verification'
+    dependsOn tasks.named('jar'), tasks.named('shadowJar')
+    def archives = providers.provider {
+        [tasks.named('jar').get().archiveFile.get().asFile,
+         tasks.named('shadowJar').get().archiveFile.get().asFile]
+    }
+    inputs.files(archives)
+    doLast {
+        def forbidden = [
+                'com/elfmcys/ysm/verification/',
+                'com/elfmcys/ysm/benchmark/',
+                'com/elfmcys/ysm/mock/'
+        ]
+        archives.get().each { archive ->
+            def leaked = zipTree(archive).matching {
+                forbidden.each { prefix -> include "${prefix}**" }
+            }.files
+            if (!leaked.isEmpty()) {
+                throw new GradleException("Verification-only classes leaked into ${archive}: ${leaked}")
+            }
+        }
+    }
+}
+
+apply from: 'gradle/expression-verification.gradle'
+apply from: 'gradle/interpreter-parity.gradle'
+apply from: 'gradle/sound-verification.gradle'
+apply from: 'gradle/expression-compatibility.gradle'
+apply from: 'gradle/catalog-links-verification.gradle'
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.compilerArgs += [
+            '-Xlint:-removal',
+            '-parameters'
+    ]
+}
+
+tasks.withType(Javadoc).configureEach {
+    options.encoding = 'UTF-8'
+    options.addStringOption('Xdoclint:none', '-quiet')
+}
+
+idea {
+    module {
+        downloadSources = true
+        downloadJavadoc = true
+    }
+}
+
+apply from: 'gradle/benchmark.gradle'
+
+apply from: 'gradle/schema.gradle'

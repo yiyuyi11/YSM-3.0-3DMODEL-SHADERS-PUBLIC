@@ -1,0 +1,92 @@
+# 客户端模型资源
+
+上级契约：[模型管理](../overview.md#seam-contract)。
+
+## 职责与边界
+
+负责共享准备、Ready target 发布与消费者 `lease` 管理：申请即返独立 `lease`，未就绪由去重 Pending Flight 后台备几何、动画与声音首块，渲染线程交接纹理后发布 Ready。必需默认模型见[Intrinsic default](default-model.md#seam-contract)。
+
+## Seam Contract
+
+### 边界与权威
+
+细化[发布与使用的独立终点](../overview.md#发布与使用的独立终点)，管共享准备、Pending Flight、Ready target 与 `lease`；必需默认模型启动前全量驻留。
+
+### 前置条件与输入
+
+#### 用途与派生物
+
+稳定键含发布角色、精确内容、target、用途、profile 与真实 `Class` 主体特化；持久化另受存储区域约束，切区不入旧区工作。普通 GUI 内存解释、FULL 走 AOT 不互借；intrinsic 与中央预览用 FULL；几何/动画/AOT store 按 `CacheRegion` 持有（[派生物](../storage/derived-artifacts.md#seam-contract)）。冷 FULL 核自身 `MAIN` 与 Manifest，热 FULL 核布局与合入默认后的字典（失配走冷），均验 `MAIN`+`FP_ARM` 总数。启动锁 Oculus 适配：成功则基础纹理与声明 PBR 均为必需，否则仅基础；几何烘焙仍读原 PBR 标记。
+
+#### 申请与观察
+
+接纳发独立 `lease`（`Pending`/`Ready`/`Missing`/`Failed`/`Ended`）：`READY` 仅查已发布，`OFFLINE` 许本地探测构建，`ONLINE` 许联网补块；提权先取新再还旧。
+
+### 结果与保证
+
+```mermaid
+flowchart LR
+    Request["合资格 acquire"] --> Lease["独立消费者 lease"]
+    Lease -->|尚未就绪| Pending["精确匹配的 Pending Flight"]
+    Pending --> Prepared["独立输入与用途准备"]
+    Prepared --> Candidate["native / animation 完整候选"]
+    Candidate --> Base["TextureManager 接管基础映射"]
+    Base -->|联动可用| Holder["核对 Oculus holder 接管所选组件"]
+    Base -->|联动不可用| Ready["与当前状态精确匹配的 Ready"]
+    Holder --> Ready
+    Ready -->|同一 lease 观察状态| Lease
+    Lease --> Install["Animation：候选安装"]
+    Pending -- "最后一个 interest 退出" --> Cancel["撤销命中资格；请求对应传输取消"]
+    Ready --> Retention["unused 保留引用"]
+    Retention -- "淘汰只撤本引用" --> Cleanup["最后保留结束后清理"]
+```
+
+#### Ready 与宿主交接
+
+后台交 pre-Ready 候选，渲染线程 `TextureManager` 登记基础名，Oculus 可用时按 GL ID 核对 holder 接管所选 PBR 后发布 Ready。任一步败拒候选保旧 Ready：部分采用回滚注销基础映射触宿主清已接管组件，候选关余下独占对象并删 GL ID。Ready 与实体安装独立，安装败/Busy 不反写 Ready（[实体生命周期](../../animation/entity-lifecycle.md)）。选模 Ready 查询不改 unused 序；严格领取复核资格签 `lease`，`isCurrent` 核资格/表示/区域/纹理。
+
+### 所有权与时序
+
+Pending `lease` 持 interest，Ready `lease` 强持资源；接收者采用后至多调一次 `recordDelivery()`（[远端统计](../storage/overview.md#remote-使用事件)）。Pending 按 `FlightKey(ReadyKey, workOwner)` 去重：本地探测/构建期后到 `ONLINE` 可提权，传输期最后在线 interest 退出即撤传输，末 interest 退出撤命中资格，结束按对象身份移除再公开；同角色共享准备服务多纹理（各持 pin）。异步读/准备/构建各留 `PreparationInputs`（拒收立还，取消等 worker 退出）；`ResidentImages` 复核成员，`CustomTexture` 同步借用像素，末引用与借用结束立关解码缓冲，关服务撤新借用并等活动借用归还。
+
+分支（pelica）：`ModelRetentionCount` 限制闲置（unused）target 的个数；`ModelGpuBudgetMB`（默认 768，0 表示不设预算）限制 Ready target 按纹理尺寸记账的显存（RGBA8 含 mip 层级，以 BC7 上传的图集按 BC7 计；共享纹理表中的同一纹理集只计一次）。超出任一上限时按 LRU 淘汰 unused target，从不淘汰正在使用的 target。被淘汰的 target（以及释放后的 detached 预览/导出 target）不只撤销引用，而是在 100 tick 延迟后于渲染线程按每 tick 时间预算显式关闭；延迟期内再次申请（会启动加载的 `getOrStart` 类获取）同一 key 会撤销关闭并复用，只读的 Ready 查询（`findReady`/`hasReady`）不复活它，与无延迟时一样在淘汰后立即看不到。模型纹理集按内容（块哈希、角色、尺寸、上传参数）进入共享纹理表，同一模型的 GUI 与 FULL target 共用一份 GL 纹理，引用归零后同样延迟删除、期间可复活；解码后的像素另有 zstd 压缩的 CPU 缓存（`ModelCpuCacheMB`，默认 768，0 关闭）；后台预加载（`ModelPreload`）只检查/补齐几何烘焙缓存并把纹理解码进该缓存，不持有 lease。人形图集在已转换缓存中另带 BC7 副本（`bc7-N`，含转换时生成的 mip 层）：GL 4.2 或 `ARB_texture_compression_bptc` 可用时，基础纹理直接读取并上传该副本，不解码也不生成 mipmap；不可用、副本缺失（远端模型不传输它）或读取失败时仍按 RGBA8 解码上传。BC7 编码在 4×4 抖动覆盖的第 0 层保持 alpha 逐位一致，各 mip 层保持 0 与 255，否则该图集不写副本。
+
+#### 固定内容与预览
+
+普通预览领精确 GUI `lease`；未发布内容、导出（仅借精确 Ready）与管理补图（仅用传入 fetcher）走独立工作身份与固定输入，不回填 Catalog、不进 unused 缓存，游离候选由资源方清理。
+
+#### 动画资源所有权与退休
+
+根 `AnimationStore` 是解释与 AOT 共享资源的唯一关闭入口（同模型多纹理共享，GUI/FULL、main/arm 隔离；实体仅执行借用；Controller 缓存仅存派生状态不记失败不持关闭权，判函数缺失核完整范围）。单向退休 `OPEN → RETIRING → CLOSED`：末 pin 释或构造败 `close()` 幂等封新使用，有活动保护立返，末归还保护者同步执行唯一清理（锁外 I/O，异常仍进 `CLOSED` 并传播）；[JVM 退出](../../runtime/overview.md#jvm-进程退出)直接放弃。
+
+#### 引用撤销与物理关闭
+
+1. 关 `ResourceLease`，末消费者退出后普通 target 移入 unused（必需 default 与固定输入不入）。
+2. unused 超 `ModelRetentionCount`（0 表不留，不含 active/`lease`）仅撤缓存强引用，裸引用续保活。
+3. target 不可达时 `Cleaner` 投递渲染线程注销 `PublishedTextureBinding` 基础名，触 `TextureManager` 与 Oculus 释纹理。
+4. 共享 `GeoModel`（共享后 `NativeBakedModel.close` 拒直毁，仅未共享前败可回滚）、`SharedBuffer` 与 `AnimationStore` pin 随末强引用经幂等 `Cleaner` 回收。
+
+迟到未采用候选在交接处显式关闭；预热见[一次性预热](../../runtime/overview.md#启动模型一次性预热)。
+
+### 失败与拒收
+
+#### 取得失败与纹理回退
+
+失败/取消 Flight 立移出可命中集。普通与 intrinsic 失败隔离；内容错/暂态错/OOM 分离。空纹理取默认名或首项；显式名须目标声明（选模/卡片/纹理页报未命中，普通实体 FULL 与主菜单预热可回退默认并留原选择）。无纹理 non-player 恢复宿主；玩家缺纹理由 M1 拒。
+
+### 证据与依赖
+
+依赖[新使用资格](../sessions/overview.md#新使用资格)与[实体安装](../../animation/entity-lifecycle.md#模型使用与完整安装)；验证见[模型管理验证](../../../verification/model-management.md)。
+
+## 设计取舍
+
+独立 interest 与 Ready 引用许消费者各释 `lease`；PBR 整体就绪免后补；代价是短时驻留候选且共享资源无同步回收硬时限。
+
+## 实现与验证入口
+
+| 组件 | 职责 |
+|---|---|
+| `ModelRenderTargetCache` / `PreparedTargetCache` | Flight 去重/提权、unused（`ModelRetentionCount`）与共享准备 pin |
+| `ModelRenderTargetLoader` / `RegionalBakeStores` | 锁 PBR 与区域，持区域几何/动画/AOT store |
+| `HostTexturePublisher` / `CustomPBRTextureSet` | 渲染线程基础注册、Oculus holder 核对与回滚 |
+| `AnimationStore` / `ResidentImages` / `StartupModelWarmup` | 动画唯一退休；像素借用；启动一次性 Offline FULL 预热 |

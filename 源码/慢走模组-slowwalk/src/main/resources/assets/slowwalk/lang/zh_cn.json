@@ -1,0 +1,8 @@
+{
+  "key.categories.slowwalk": "慢走",
+  "key.slowwalk": "慢走（切换 / 按住）",
+  "hud.slowwalk": "慢走",
+  "message.slowwalk.on": "慢走：开（约 %s 格/秒）",
+  "message.slowwalk.off": "慢走：关",
+  "message.slowwalk.off_sprint": "慢走：关（疾跑）"
+}

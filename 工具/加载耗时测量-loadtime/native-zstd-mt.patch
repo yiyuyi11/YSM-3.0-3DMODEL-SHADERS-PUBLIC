@@ -1,0 +1,229 @@
+--- a/third-party/zstd/conandata.yml
++++ b/third-party/zstd/conandata.yml
+@@ -17,7 +17,7 @@
+     ZSTD_BUILD_SHARED: false
+     ZSTD_BUILD_TESTS: false
+     ZSTD_LEGACY_SUPPORT: false
+-    ZSTD_MULTITHREAD_SUPPORT: false
++    ZSTD_MULTITHREAD_SUPPORT: true
+     ZSTD_USE_STATIC_RUNTIME: true
+   install: true
+   subdir: build/cmake
+--- a/modules/codec/include/codec/zstd.h
++++ b/modules/codec/include/codec/zstd.h
+@@ -7,6 +7,12 @@
+ absl::StatusOr<size_t> ZstdGetCompressMaxSize(size_t uncompress_size);
+ absl::StatusOr<size_t> ZstdCompress(BufferViewR input, BufferView dst,
+                                     int level);
++// One zstd frame made by `workers` threads (zstd's multithreaded mode) from
++// jobs of `job_size` bytes. The bytes depend on the level and the job size,
++// never on the number of workers; they differ from ZstdCompress's. Unimplemented
++// when zstd was built without multithreading.
++absl::StatusOr<size_t> ZstdCompressMt(BufferViewR input, BufferView dst,
++                                      int level, int workers, int job_size);
+ absl::Status ZstdDecompress(BufferViewR input, BufferManaged& dst);
+ absl::StatusOr<size_t> ZstdDecompress(BufferViewR input, BufferView dst);
+ }  // namespace ysm::codec
+--- a/modules/codec/src/codec/zstd.cc
++++ b/modules/codec/src/codec/zstd.cc
+@@ -16,6 +16,12 @@
+     }
+ };
+ 
++struct ZstdCCtxDeleter {
++    void operator()(ZSTD_CCtx* context) const noexcept {
++        ZSTD_freeCCtx(context);
++    }
++};
++
+ absl::Status ZstdStatus(size_t result) {
+     const auto* error_name = ZSTD_getErrorName(result);
+     switch (ZSTD_getErrorCode(result)) {
+@@ -133,6 +139,45 @@
+     return written;
+ }
+ 
++absl::StatusOr<size_t> ZstdCompressMt(BufferViewR input, BufferView dst,
++                                      int level, int workers, int job_size) {
++    YSM_ASSERT(
++        level >= ZSTD_minCLevel() && level <= ZSTD_maxCLevel(),
++        absl::InvalidArgumentError("zstd compression level out of range."));
++    YSM_ASSERT(workers >= 1 && job_size >= 0,
++               absl::InvalidArgumentError("zstd worker settings out of range."));
++
++    std::unique_ptr<ZSTD_CCtx, ZstdCCtxDeleter> context(ZSTD_createCCtx());
++    if (context == nullptr) {
++        return absl::ResourceExhaustedError("zstd context allocation failed.");
++    }
++    auto result = ZSTD_CCtx_setParameter(context.get(),
++                                         ZSTD_c_compressionLevel, level);
++    if (ZSTD_isError(result)) {
++        return ZstdStatus(result);
++    }
++    // Without ZSTD_MULTITHREAD the worker count is refused: the caller then
++    // compresses on one thread (ZstdCompress).
++    result = ZSTD_CCtx_setParameter(context.get(), ZSTD_c_nbWorkers, workers);
++    if (ZSTD_isError(result)) {
++        return absl::UnimplementedError(
++            absl::StrCat("zstd without multithreading: ",
++                         ZSTD_getErrorName(result)));
++    }
++    result = ZSTD_CCtx_setParameter(context.get(), ZSTD_c_jobSize, job_size);
++    if (ZSTD_isError(result)) {
++        return ZstdStatus(result);
++    }
++
++    const size_t written = ZSTD_compress2(context.get(), dst.data(),
++                                          dst.size(), input.data(),
++                                          input.size());
++    if (ZSTD_isError(written)) {
++        return ZstdStatus(written);
++    }
++    return written;
++}
++
+ absl::Status ZstdDecompress(BufferViewR input, BufferManaged& dst) {
+     if (dst.empty()) {
+         dst.resize(1);
+--- a/modules/lib-jni/src/algo/zstd.cc
++++ b/modules/lib-jni/src/algo/zstd.cc
+@@ -39,7 +39,38 @@
+     }
+     return OkStatus();
+ }
++
++// The Java input compressed by `compress` (input, destination -> size) into a
++// Java buffer of out_buf_type; the input's BLAKE3 hash into `hash` when given.
++template <typename Compress>
++absl::StatusOr<jobject> CompressToJava(JNIEnv_* env, jobject input,
++                                       jlong input_flags, jbyteArray hash,
++                                       java::BufferType out_buf_type,
++                                       Compress&& compress) {
++    BufferManaged out_buf;
++    Hash computed_hash;
++    {
++        YSM_DECLARE_OR_RETURN(
++            in_buf, java::BufferInput<true>::Get(env, input, input_flags));
++        YSM_DECLARE_OR_RETURN(
++            out_bound, ysm::codec::ZstdGetCompressMaxSize(in_buf.size()));
++        out_buf.resize(out_bound);
++        YSM_DECLARE_OR_RETURN(compressed, compress(in_buf, out_buf));
++        out_buf.resize(compressed);
++
++        if (hash != nullptr) {
++            ysm::codec::Blake3Hash(in_buf, computed_hash);
++        }
++    }
++
++    if (hash != nullptr) {
++        YSM_RETURN_IF_ERROR(
++            java::WriteByteArray<true>(env, hash, computed_hash));
++    }
++    out_buf.shrink_to_fit();
++    return java::TryMoveToOutput(env, std::move(out_buf), out_buf_type);
+ }
++}
+ 
+ YSM_JNI_ENTRY(
+     "Lcom/elfmcys/ysm/natives/Zstd;nZstd(Ljava/lang/Object;J[BIII)Ljava/lang/Object;",
+@@ -66,29 +97,25 @@
+         return out_buf.release();
+     }
+ 
+-    BufferManaged out_buf;
+-    Hash computed_hash;
+-    {
+-        YSM_DECLARE_OR_RETURN(
+-            in_buf, java::BufferInput<true>::Get(env, input, input_flags));
+-        YSM_DECLARE_OR_RETURN(
+-            out_bound, ysm::codec::ZstdGetCompressMaxSize(in_buf.size()));
+-        out_buf.resize(out_bound);
+-        YSM_DECLARE_OR_RETURN(
+-            compressed,
+-            ysm::codec::ZstdCompress(in_buf, out_buf, output_param));
+-        out_buf.resize(compressed);
++    return CompressToJava(
++        env, input, input_flags, hash, out_buf_type,
++        [&](BufferViewR in_buf, BufferView out_buf) {
++            return ysm::codec::ZstdCompress(in_buf, out_buf, output_param);
++        });
++}
+ 
+-        if (hash != nullptr) {
+-            ysm::codec::Blake3Hash(in_buf, computed_hash);
+-        }
+-    }
+-
+-    if (hash != nullptr) {
+-        YSM_RETURN_IF_ERROR(
+-            java::WriteByteArray<true>(env, hash, computed_hash));
+-    }
+-    out_buf.shrink_to_fit();
+-    return java::TryMoveToOutput(env, std::move(out_buf), out_buf_type);
++// Compression on several threads (ysm::codec::ZstdCompressMt): null when zstd
++// was built without multithreading, and the Java side compresses with nZstd.
++YSM_JNI_ENTRY(
++    "Lcom/elfmcys/ysm/natives/Zstd;nZstdMt(Ljava/lang/Object;J[BIIII)Ljava/lang/Object;",
++    (input, input_flags, hash, level, workers, job_size, out_type_value)) {
++    YSM_DECLARE_OR_RETURN(out_buf_type,
++                          EnumCast<java::BufferType>(out_type_value));
++    return CompressToJava(
++        env, input, input_flags, hash, out_buf_type,
++        [&](BufferViewR in_buf, BufferView out_buf) {
++            return ysm::codec::ZstdCompressMt(in_buf, out_buf, level, workers,
++                                              job_size);
++        });
+ }
+ }  // namespace ysm::lib::algo
+--- a/modules/test/src/zstd_test.cc
++++ b/modules/test/src/zstd_test.cc
+@@ -1,6 +1,7 @@
+ #include <gtest/gtest.h>
+ 
+ #include <array>
++#include <cstdint>
+ #include <string>
+ 
+ #include <codec/zstd.h>
+@@ -15,6 +16,41 @@
+     return compressed;
+ }
+ 
++BufferManaged CompressMt(BufferViewR input, int workers) {
++    auto bound = ZstdGetCompressMaxSize(input.size()).value();
++    BufferManaged compressed(bound);
++    auto size = ZstdCompressMt(input, compressed, 16, workers, 1 << 20).value();
++    compressed.resize(size);
++    return compressed;
++}
++
++// Compressible bytes over several 1 MiB jobs.
++BufferManaged Sample() {
++    BufferManaged input(3 * (1 << 20) + 12345);
++    std::uint32_t state = 1;
++    for (std::size_t i = 0; i < input.size(); ++i) {
++        state = state * 1664525u + 1013904223u;
++        const auto noise = static_cast<unsigned>(state >> 28);
++        input.data()[i] = static_cast<Byte>((i / 64) % 7 == 0 ? noise : i % 13);
++    }
++    return input;
++}
++
++TEST(ZstdTest, MultithreadedBytesDoNotDependOnWorkerCount) {
++    auto input = Sample();
++    auto one = CompressMt(input, 1);
++    auto four = CompressMt(input, 4);
++    ASSERT_EQ(one.size(), four.size());
++    EXPECT_TRUE(Cmp(one, four));
++
++    BufferManaged output(input.size());
++    BufferView output_view = output;
++    auto result = ZstdDecompress(one, output_view);
++    ASSERT_TRUE(result.ok()) << result.status();
++    EXPECT_EQ(result.value(), input.size());
++    EXPECT_TRUE(Cmp(output, input));
++}
++
+ TEST(ZstdTest, FixedOutputAcceptsEmptyFrame) {
+     BufferManaged input;
+     auto compressed = Compress(input);

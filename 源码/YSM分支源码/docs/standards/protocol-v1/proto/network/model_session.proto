@@ -1,0 +1,301 @@
+syntax = "proto3";
+
+package ysm.network;
+
+
+message ServerHello {
+  string protocol_version = 1;
+  bool sync_roaming = 2;
+}
+
+message SessionResponse {
+  SessionDecision decision = 1;
+}
+
+enum SessionDecision {
+  SESSION_DECISION_UNSPECIFIED = 0;
+  SESSION_DECISION_ACCEPT = 1;
+  SESSION_DECISION_DECLINE = 2;
+}
+
+message RuntimePermissionFragment {
+  uint64 transfer_id = 1;
+  uint32 sequence = 2;
+  bool final_fragment = 3;
+  bool full = 4;
+  repeated RuntimePermissionEntry entries = 5;
+  repeated string removed_model_ids = 6;
+}
+
+message RuntimePermissionEntry {
+  string model_id = 1;
+  bool allowed = 2;
+}
+
+message ModelSessionClosed {}
+
+message SessionFullFragment {
+  uint64 transfer_id = 1;
+  uint32 sequence = 2;
+  bool final_fragment = 3;
+  oneof part {
+    CatalogCollectionOperation catalog = 4;
+    GrantCollectionOperation grants = 5;
+    PackPresentationCollectionOperation pack_presentations = 6;
+    DefaultAnimationCollectionOperation default_animations = 7;
+  }
+}
+
+message SessionDeltaFragment {
+  uint64 transfer_id = 1;
+  uint32 sequence = 2;
+  bool final_fragment = 3;
+  oneof part {
+    CatalogCollectionOperation catalog = 4;
+    GrantCollectionOperation grants = 5;
+    PackPresentationCollectionOperation pack_presentations = 6;
+    DefaultAnimationCollectionOperation default_animations = 7;
+  }
+}
+
+enum CollectionOperationType {
+  COLLECTION_OPERATION_TYPE_UNSPECIFIED = 0;
+  COLLECTION_OPERATION_TYPE_FULL = 1;
+  COLLECTION_OPERATION_TYPE_ADD = 2;
+  COLLECTION_OPERATION_TYPE_REMOVE = 3;
+  COLLECTION_OPERATION_TYPE_CLEAR = 4;
+}
+
+message CatalogCollectionOperation {
+  CollectionOperationType op_type = 1;
+  repeated CatalogPublication entries = 2;
+  repeated string model_ids = 3;
+}
+
+message GrantCollectionOperation {
+  CollectionOperationType op_type = 1;
+  repeated string model_ids = 2;
+}
+
+message PackPresentationCollectionOperation {
+  CollectionOperationType op_type = 1;
+  repeated PackPresentation entries = 2;
+  repeated string hierarchy_paths = 3;
+}
+
+message DefaultAnimationCollectionOperation {
+  CollectionOperationType op_type = 1;
+  repeated DefaultAnimation entries = 2;
+  repeated string names = 3;
+}
+
+message MetadataPrefixRequest {
+  uint64 data_transfer_id = 1;
+  repeated bytes container_ids = 2;
+}
+
+message ModelChunkRequest {
+  uint64 data_transfer_id = 1;
+  string model_id = 2;
+  bytes container_id = 3;
+  repeated ChunkMember chunks = 4;
+  ModelChunkPurpose purpose = 5;
+}
+
+enum ModelChunkPurpose {
+  MODEL_CHUNK_PURPOSE_ORDINARY = 0;
+  MODEL_CHUNK_PURPOSE_GEN_PREVIEW_MAIN = 1;
+}
+
+message GenPreviewStart {}
+
+message MissingPreviewQuery { uint64 data_transfer_id = 1; }
+
+message MissingPreviewEntry {
+  string model_id = 1;
+  bytes container_id = 2;
+  string hierarchy_path = 3;
+  ResourceFailureReason probe_failure = 4;
+}
+
+message MissingPreviewFragment {
+  uint64 data_transfer_id = 1;
+  uint32 sequence = 2;
+  bool final_fragment = 3;
+  repeated MissingPreviewEntry entries = 4;
+}
+
+message PreviewUploadRequest {
+  uint64 data_transfer_id = 1;
+  string model_id = 2;
+  bytes container_id = 3;
+  uint32 encoded_size = 4;
+}
+
+message PreviewUploadAdmission { uint64 data_transfer_id = 1; }
+
+message PreviewUploadFragment {
+  uint64 data_transfer_id = 1;
+  uint64 offset = 2;
+  bool final_fragment = 3;
+}
+
+message PreviewRepairResult {
+  uint64 data_transfer_id = 1;
+  PreviewRepairStatus status = 2;
+}
+
+enum PreviewRepairStatus {
+  PREVIEW_REPAIR_STATUS_UNSPECIFIED = 0;
+  PREVIEW_REPAIR_STATUS_COMMITTED = 1;
+  PREVIEW_REPAIR_STATUS_ALREADY_AVAILABLE = 2;
+  PREVIEW_REPAIR_STATUS_STALE = 3;
+  PREVIEW_REPAIR_STATUS_NOT_FOUND = 4;
+}
+
+message ChunkMember {
+  string name = 1;
+  bytes expected_hash = 2;
+  uint64 stored_size = 3;
+  uint64 decoded_size = 4;
+  string encoding = 5;
+}
+
+message PresentationPageRequest {
+  uint64 data_transfer_id = 1;
+  repeated PreviewMember previews = 2;
+  repeated IconMember icons = 3;
+  repeated PackCoverMember pack_covers = 4;
+}
+
+message PreviewMember {
+  uint32 slot = 1;
+  string model_id = 2;
+  bytes container_id = 3;
+  reserved 4 to 8;
+}
+
+message IconMember {
+  uint32 slot = 1;
+  string model_id = 2;
+  bytes container_id = 3;
+  string name = 4;
+  bytes expected_hash = 5;
+  uint64 stored_size = 6;
+  uint64 decoded_size = 7;
+  string encoding = 8;
+}
+
+message PackCoverMember {
+  uint32 slot = 1;
+  string hierarchy_path = 2;
+  bytes expected_hash = 3;
+  uint64 stored_size = 4;
+  uint64 decoded_size = 5;
+  string encoding = 6;
+}
+
+message ResourceTransferCancel {
+  uint64 data_transfer_id = 1;
+}
+
+message ResourceTransferFailure {
+  uint64 data_transfer_id = 1;
+  ResourceFailureReason reason = 2;
+}
+
+enum ResourceFailureReason {
+  RESOURCE_FAILURE_REASON_UNSPECIFIED = 0;
+  RESOURCE_FAILURE_REASON_UNAUTHORIZED = 1;
+  RESOURCE_FAILURE_REASON_NOT_FOUND = 2;
+  RESOURCE_FAILURE_REASON_BUSY = 3;
+  RESOURCE_FAILURE_REASON_INVALID_REQUEST = 4;
+  RESOURCE_FAILURE_REASON_ITEM_TOO_LARGE = 5;
+  RESOURCE_FAILURE_REASON_UNAVAILABLE = 6;
+}
+
+message MetadataPrefixFragment {
+  uint64 data_transfer_id = 1;
+  bytes container_id = 2;
+  uint32 sequence = 3;
+  bool final_fragment = 4;
+  bytes payload = 5;
+}
+
+message ChunkFragment {
+  uint64 data_transfer_id = 1;
+  string name = 2;
+  uint64 offset = 3;
+  bool final_fragment = 4;
+}
+
+enum PresentationDelivery {
+  PRESENTATION_DELIVERY_UNSPECIFIED = 0;
+  PRESENTATION_DELIVERY_DATA = 1;
+  PRESENTATION_DELIVERY_UNAVAILABLE = 2;
+  PRESENTATION_DELIVERY_ABSENT = 3;
+}
+
+message PreviewAvailable {
+  string model_id = 1;
+  bytes container_id = 2;
+}
+
+message PreviewFragment {
+  uint64 data_transfer_id = 1;
+  uint32 slot = 2;
+  uint64 offset = 3;
+  bool final_fragment = 4;
+  PresentationDelivery delivery = 5;
+}
+
+message IconFragment {
+  uint64 data_transfer_id = 1;
+  uint32 slot = 2;
+  uint64 offset = 3;
+  bool final_fragment = 4;
+  PresentationDelivery delivery = 5;
+}
+
+message PackCoverFragment {
+  uint64 data_transfer_id = 1;
+  uint32 slot = 2;
+  uint64 offset = 3;
+  bool final_fragment = 4;
+  PresentationDelivery delivery = 5;
+}
+
+message CatalogPublication {
+  string model_id = 1;
+  bytes container_id = 2;
+  string hierarchy_path = 3;
+  CatalogAccess access = 4;
+  bool runtime_content_allowed = 5;
+}
+
+enum CatalogAccess {
+  CATALOG_ACCESS_UNSPECIFIED = 0;
+  CATALOG_ACCESS_PUBLIC = 1;
+  CATALOG_ACCESS_AUTHORIZED = 2;
+}
+
+message PackPresentation {
+  string hierarchy_path = 1;
+  string display_name = 2;
+  string description = 3;
+  bytes cover_hash = 4;
+  string cover_format = 5;
+  uint32 cover_size = 6;
+  repeated PackTranslation translations = 7;
+}
+
+message PackTranslation {
+  string locale = 1;
+  optional string name = 2;
+  optional string description = 3;
+}
+
+message DefaultAnimation {
+  string name = 1;
+  bytes hash = 2;
+}

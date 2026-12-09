@@ -1,0 +1,84 @@
+{
+  "files": [
+    {
+      "path": "mods/ysm-3.0-dev-forge+mc1.20.1-pelica-motion.jar",
+      "old": "5739f11b638cf64aa4f28ea3c34e3e8abdc87fecb22b18bed1f3339bb11d1657",
+      "new": "c21057503c07120f43d666db615353c5ad0c4554f3ed9a0f5c60cf8eca8eff58"
+    },
+    {
+      "path": "ysm/models/OTs14皮肤_改/humanoid.json",
+      "old": "aa3e71248d22be41d8e14f64d3495f55d39b36972be1a3a294e52bcf27de4fd3",
+      "new": "a8b2196087cfc6e3dcbb2220614055520e9e6ac0e5248a0c39caf68c6ad8dc00"
+    },
+    {
+      "path": "ysm/models/yvonne/humanoid.json",
+      "old": "803f86c5dc6e6355d464b195e1d160a925059133b792478c39b7cc18ecce3b16",
+      "new": "a1d630102d7bdcd6e3b2311bdda8063568794bcfbfc00cb779163d87fff70829"
+    },
+    {
+      "path": "ysm/models/少女前线2：追放_奇塔/humanoid.json",
+      "old": "be99d3095179c4dd8470569fe8ebfcfca4045365070cacd6908037aacd56823e",
+      "new": "a03fa556cfc3894781fe53719ac618ea95fe2eaa5b64d134dc76f18e820f3eea"
+    },
+    {
+      "path": "ysm/models/少女前线2：追放_玛绮朵/humanoid.json",
+      "old": "fe3724d842114aaecb427e8a6962509783762ae8a57786a7f031af45ad9534be",
+      "new": "ca661d2240279b889036e911a0808e49ac300d8794ad60933043d617b19e2988"
+    },
+    {
+      "path": "ysm/models/罗蕾莱原皮/humanoid.json",
+      "old": "5fb9087ecba49b36a780ac80e60495032df24791d82762c781beebb97527821e",
+      "new": "a26bb89228e5064c54bd2a32356aed67d508402fabb6219b930fbf76960b1c31"
+    },
+    {
+      "path": "ysm/models/蓝色星原：旅谣_涂山小玉/humanoid.json",
+      "old": "203ba7f132efc945ba592a71f69d709c9549039d554ada0e2dfa8deb1a689a75",
+      "new": "fb3f5e23f38618283a373602bee0b53e78013ce45198568c60c7b6ad10a85c95"
+    },
+    {
+      "path": "ysm/models/蓝色星原：旅谣_阿比/humanoid.json",
+      "old": "d2646ee70279167661969eb12169f9605f60f5d898d93a8e58ad17fdfbeabdd6",
+      "new": "1b5cc320d45455aec7c4c285514ea6618c752a3e7a278d13979f5a7f581d3921"
+    },
+    {
+      "path": "ysm/models/西格莉卡_修模绑骨后/humanoid.json",
+      "old": "03d72479b0e627adfdaf575a7a3ffd7bf999900554ecb0d18f2a2bcd6cb9ef99",
+      "new": "b7ed3a356fb28f8445d63a7e0248b06afc4d0b4a61e5a960ea74fff51a9fa515"
+    },
+    {
+      "path": "ysm/models/鸣潮_秧秧玄翎1.04_衣服更新2026.7.13/humanoid.json",
+      "old": "94bc816c0535dad4d359d692176ee3bb2b16f402345f163649da33afeaa118ce",
+      "new": "cb07d82eef1a2c5e620bd9c5ad100c25964d28893cf01425f75aef1094e31848"
+    },
+    {
+      "path": "ysm/models/鸣潮_穗穗_袖子修正版2.0/humanoid.json",
+      "old": "418dba7ee1c78f54cec41d7b91478e574de7fbe4133265276929f12fae30f3fe",
+      "new": "41680dbe1a91fa15730be47297ad26737f268b03d8acb7fe6df2c653bc60dc19"
+    },
+    {
+      "path": "ysm/models/鸣潮_莉莉_护士服_修模绑骨后/humanoid.json",
+      "old": "09e23c2496db9e8c813056ec6e2968ea12487e942f4e2c8850500f49f8d95433",
+      "new": "69a7f66d275f9e25afad3cc6ad25dad5cf453a76e4064e59075f5537b90a7819"
+    },
+    {
+      "path": "ysm/models/鸣潮_达妮娅-蓝色形态/humanoid.json",
+      "old": "4fffde2a36650ecacf0a65e3744951a9137f900a10d9aae938b2cd99f8ac4a7a",
+      "new": "5492798328774ab48569be98908e7f87a7328becee691d4ffbd2d9e496962663"
+    },
+    {
+      "path": "ysm/models/鸣潮_达妮娅_白裙绷带/humanoid.json",
+      "old": "463c8b30e34c9180e93063115a6c910f8112158611b2ac68c5b1102ed80e6ca3",
+      "new": "3c7605f403e48543a3041a0d72dba7452644404ea581e72155848956bf468a0d"
+    },
+    {
+      "path": "ysm/models/pelica/humanoid.json",
+      "old": "b517fc0aeb7b3d62466ac868a503b91d6a20f483eeb80d50f048e6a822d1013b",
+      "new": "13e0f68f40ef03024b001c043743a008fcbe11561fe6fd1194a254d605faa479"
+    },
+    {
+      "path": "ysm/models/seraph/humanoid.json",
+      "old": "7081876968818e8143a61c183815cb61008c3094ee9acbedb97e0764760fc41a",
+      "new": "5c4073f9afb4226c62c6a8a489304ce2de44a1f38ad083fc6f6a06cab6b685a9"
+    }
+  ]
+}

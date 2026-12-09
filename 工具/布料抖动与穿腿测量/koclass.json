@@ -1,0 +1,14 @@
+{
+ "鸣潮_千咲1.03_最新": "KO: seated = links x leg colliders (RC2: no links 0.07, no leg colliders 0.08); rest = pairs (铭牌 vs skirt, RC3) + chain residual 0.2 without colliders (RC1); run >8 Hz = MMD bodies of the inner skirt on the outer (RC4: 49 -> 13 mm) + pairs (49 -> 17)",
+ "鸣潮_莉莉_修模绑骨后": "KO: after landing = cloth pairs (RC3: 1.85 -> 0.003); seated veil = two-way colliders veil<->hair (RC4: 1.84 -> 0.03); standing skirt = leg colliders + pairs",
+ "鸣潮_洛瑟拉-二形态": "KO: links x leg colliders (RC2: no links 0.19, no leg colliders 0.000; pairs / MMD / backstops no effect)",
+ "鸣潮_秧秧玄翎1.04_衣服更新2026.7.13": "KO: island chain flutter (RC1: no colliders / pairs still 2.7, stripped ribbon 9 Hz limit cycle, stiffness 0 -> 0) + angle limits (RC5: 2.66 -> 0.96)",
+ "鸣潮_爱弥斯_校服_绑骨修模后": "KO: seated = links x leg colliders (RC2: 2.05 -> 0.001 / 0.000); standing hair braids = links x body colliders (no links or no colliders -> 0)",
+ "_刘莳皮肤": "KO: seated / standing = links (RC2: -> 0.003) with pairs on the hair (RC3: hair 0.31 -> 0)",
+ "OTs14皮肤_改": "KO: after landing skirt = leg colliders (0.11 -> 0.04); walk >8 Hz bow = only no colliders (60 -> 5 mm) or island off",
+ "鸣潮_绯雪皮肤_修模绑骨后-绯雪": "KO: island chain flutter (RC1: all colliders off still 11.4 m/s, island off 0.52) + pairs (RC3: hair 2.3 -> 0, skirt 7.9 -> 2.0)",
+ "endminf": "KO: island chain flutter (RC1: no links / pairs / colliders / backstops change it; island off -> 0)",
+ "菲欧妮": "KO: island hair flutter at 1 step per frame (RC1: 5.3 m/s with or without colliders / pairs; island off 0.30)",
+ "aglina": "KO: island chain flutter (RC1: no colliders / links / pairs / backstops leave 1.20 m/s; island off -> 0)",
+ "jsspsi": "KO: island chain flutter (RC1: no colliders / links / pairs leave 0.82 m/s seated; island off -> 0)"
+}

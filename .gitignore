@@ -1,0 +1,27 @@
+# 说明：本仓库是交付存档，jar / vrm / 截图 / 预编译校验器（.class）均为交付物，
+# 特意识别入库，不要加入忽略规则。
+
+# ---- 系统与编辑器 ----
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+.idea/
+.vscode/
+
+# ---- 构建输出（可重新生成，不入库） ----
+源码/渲染模组/endfield_npr/build/
+源码/渲染模组/endfield_npr/.gradle/
+源码/贴合碰撞箱-fitbox/build/
+源码/模型加密与归属-ysmguard/build/
+源码/YSM补丁/out/
+
+# ---- 补丁与备份残留 ----
+*.bak
+*.orig
+*.rej
+*~
+
+# ---- 运行目录 ----
+run/
+crash-reports/

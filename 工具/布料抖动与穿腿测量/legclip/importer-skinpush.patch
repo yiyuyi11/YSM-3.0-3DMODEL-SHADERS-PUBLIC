@@ -1,0 +1,213 @@
+diff --git a/src/main/java/com/elfmcys/ysm/format/parser/AntiClip.java b/src/main/java/com/elfmcys/ysm/format/parser/AntiClip.java
+index 3c19b6ce..907cb58c 100644
+--- a/src/main/java/com/elfmcys/ysm/format/parser/AntiClip.java
++++ b/src/main/java/com/elfmcys/ysm/format/parser/AntiClip.java
+@@ -37,7 +37,9 @@ import org.joml.Vector3f;
+  * the capsules it is tested against (not those it is more than {@link #DEEP_SHARE} of a radius inside at rest, such as
+  * hair roots in the head, nor capsules farther than it can swing) and its allowance: its deepest rest depth in those
+  * capsules over the bind and the default pose, plus {@link #PUSH_EPSILON}. The renderer moves a skinned vertex out of
+- * a capsule only beyond that depth, so the rest pose draws exactly as before.</li>
++ * a capsule only beyond that depth, so the rest pose draws exactly as before. With the skin push
++ * ("anti_clip_push_skin") the capsules also include the legs' skin bands ({@link #SKIN_THIGH_BANDS}): the proxy sits
++ * inside the skin, so cloth pushed out of it alone still showed inside a bulging thigh or calf.</li>
+  * </ul>
+  * Hems (skirts, dress hems: spring chains of one piece of cloth hung from the trunk around the hips, see
+  * {@link #hems}) get more, each layer behind its own humanoid.json switch, all on by default:
+@@ -132,6 +134,17 @@ final class AntiClip {
+     /** Smooth push: share smoothing passes over the garment mesh and the push ramp (share of the thigh). */
+     static final int PUSH_SMOOTH_PASSES = 3;
+     static final float PUSH_MARGIN = 0.02f;
++    /**
++     * Skin push ("anti_clip_push_skin"): the push-out also keeps cloth out of the legs' skin, not only out of the
++     * proxy (which sits at or inside the skin: on the bone's axis, {@link #LIMB_PERCENTILE} of the flesh, while the
++     * flesh bulges off the bone, the calf by 3 cm and more). Per thigh and calf, bands along the bone (edges as shares
++     * of it), each centred on its band's flesh and {@link #SKIN_PERCENTILE} of it thick plus {@link #SKIN_MARGIN}
++     * thighs (cloth thickness); body capsules after the proxy's, for the push-out only.
++     */
++    static final float[] SKIN_THIGH_BANDS = {0.02f, 0.27f, 0.51f, 0.75f, 0.99f};
++    static final float[] SKIN_CALF_BANDS = {0.01f, 0.32f, 0.63f, 0.94f};
++    static final float SKIN_PERCENTILE = 0.95f;
++    static final float SKIN_MARGIN = 0.01f;
+     /** Proxy capsules hem chains collide with ("thigh", "calf" on both sides and the lowest torso band). */
+     private static final Set<String> HEM_COLLIDERS = Set.of("thigh_l", "thigh_r", "calf_l", "calf_r", "torso0");
+     /** Added to the proxy legs' radius for hem chains, share of the thigh: the cloth's own thickness. */
+@@ -164,8 +177,8 @@ final class AntiClip {
+      * limit in degrees per second, move limit in model units per second (0: none), world inertia share (1: full).
+      */
+     record Options(boolean colliders, boolean backstop, boolean push, boolean hemColliders, boolean hemLinks,
+-        boolean hemLinkCollision, boolean hemSync, boolean pushSmooth, Set<String> clothChains, Set<String> hemChains,
+-        float inertiaTurnLimit, float inertiaMoveLimit, float worldInertia) {
++        boolean hemLinkCollision, boolean hemSync, boolean pushSmooth, boolean pushSkin, Set<String> clothChains,
++        Set<String> hemChains, float inertiaTurnLimit, float inertiaMoveLimit, float worldInertia) {
+         boolean any() {
+             return colliders || backstop || push || hemColliders || hemLinks || hemSync || inertia();
+         }
+@@ -314,7 +327,13 @@ final class AntiClip {
+         }
+         var out = springs.toBuilder();
+         out.clearBody();
+-        for (var c : capsules) {
++        // The push-out's capsules: the proxy's, then (skin push) the legs' skin bands.
++        var pushCapsules = new ArrayList<>(capsules);
++        if (options.push && options.pushSkin) {
++            pushCapsules.addAll(skinBands(index, pivots, segment, positions, springWeight, dominant, hull, thigh,
++                32 - capsules.size()));
++        }
++        for (var c : pushCapsules) {
+             out.addBody(BodyCapsuleProto.newBuilder().setBone(c.bone).addHead(c.a.x, c.a.y, c.a.z)
+                 .addTail(c.b.x, c.b.y, c.b.z).setRadius(c.r0).setTailRadius(c.r1).build());
+         }
+@@ -499,8 +518,8 @@ final class AntiClip {
+                 var reach = REACH_FACTOR * bind.distance(root) + REACH_MARGIN * thigh;
+                 var mask = 0;
+                 var deepest = 0f;
+-                for (var k = 0; k < capsules.size(); k++) {
+-                    var capsule = capsules.get(k);
++                for (var k = 0; k < pushCapsules.size(); k++) {
++                    var capsule = pushCapsules.get(k);
+                     var depth = Math.max(capsule.depth(IDENTITY, bind), capsule.depth(rest[capsule.bone], posed));
+                     if (depth > DEEP_SHARE * capsule.maxRadius()) {
+                         continue;
+@@ -522,8 +541,8 @@ final class AntiClip {
+             }
+             if (options.pushSmooth && !hems.isEmpty()) {
+                 var margin = new float[vertexCount];
+-                garment = smoothPush(hems, owner, capsules, positions, joints, weights, triangles, rest, thigh, share,
+-                    allowance, masks, margin);
++                garment = smoothPush(hems, owner, pushCapsules, positions, joints, weights, triangles, rest, thigh,
++                    share, allowance, masks, margin);
+                 pushed = 0;
+                 for (var v = 0; v < vertexCount; v++) {
+                     pushed += share[v] > 0f && masks[v] != 0 ? 1 : 0;
+@@ -534,7 +553,7 @@ final class AntiClip {
+             }
+             out.addPushShare(share).addPushAllowance(allowance).addPushCapsules(masks);
+         }
+-        var names = capsules.stream().map(c -> c.name).toList();
++        var names = pushCapsules.stream().map(c -> c.name).toList();
+         var hemNames = new ArrayList<String>();
+         for (var hem : hems) {
+             var chainNames = hem.paths().stream().map(p -> skeleton.names[jointList.get(p[0]).bone()]).toList();
+@@ -1324,6 +1343,65 @@ final class AntiClip {
+         out.add(new Capsule(name, bone, new Vector3f(a), new Vector3f(b), r0, r1));
+     }
+ 
++    /**
++     * The legs' skin bands (skin push, see {@link #SKIN_THIGH_BANDS}): per side the thigh's, then the calf's, from the
++     * body vertices each leg bone carries (as {@link #fit} takes them), at most {@code room} in all.
++     */
++    private static List<Capsule> skinBands(Map<String, Integer> index, Vector3f[] pivots, String[] segment,
++        float[] positions, float[] springWeight, int[] dominant, boolean[] hull, float thigh, int room) {
++        var bySegment = new HashMap<String, List<Vector3f>>();
++        for (var v = 0; v < positions.length / 3; v++) {
++            if (springWeight[v] >= BODY_WEIGHT || hull[v]) {
++                continue;
++            }
++            var name = segment[dominant[v]];
++            if (name != null && (name.startsWith("thigh") || name.startsWith("calf"))) {
++                bySegment.computeIfAbsent(name, n -> new ArrayList<>())
++                    .add(new Vector3f(positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]));
++            }
++        }
++        var out = new ArrayList<Capsule>();
++        for (var side : new String[] {"Left", "Right"}) {
++            var s = side.equals("Left") ? "_l" : "_r";
++            var hip = index.get(side + "Leg");
++            var knee = index.get(side + "LowerLeg");
++            bands(out, bySegment.getOrDefault("thigh" + s, List.of()), "skin_thigh" + s, hip, pivots[hip],
++                pivots[knee], SKIN_THIGH_BANDS, thigh);
++            bands(out, bySegment.getOrDefault("calf" + s, List.of()), "skin_calf" + s, knee, pivots[knee],
++                pivots[index.get(side + "Foot")], SKIN_CALF_BANDS, thigh);
++        }
++        return out.size() > room ? out.subList(0, Math.max(room, 0)) : out;
++    }
++
++    /** A capsule per band of the bone from a to b: along the bone through its flesh's centre, the skin's thickness. */
++    private static void bands(List<Capsule> out, List<Vector3f> points, String name, int bone, Vector3f a, Vector3f b,
++        float[] edges, float thigh) {
++        var axis = new Vector3f(b).sub(a);
++        var squared = axis.lengthSquared();
++        if (!(squared > 1e-12f)) {
++            return;
++        }
++        for (var k = 0; k + 1 < edges.length; k++) {
++            var band = new ArrayList<Vector3f>();
++            var centre = new Vector3f();
++            for (var p : points) {
++                var t = new Vector3f(p).sub(a).dot(axis) / squared;
++                if (t >= edges[k] && t < edges[k + 1]) {
++                    band.add(p);
++                    centre.add(new Vector3f(p).sub(new Vector3f(a).fma(t, axis)));
++                }
++            }
++            if (band.size() < MIN_FIT_VERTICES) {
++                continue;
++            }
++            centre.div(band.size());
++            var from = new Vector3f(a).fma(edges[k], axis).add(centre);
++            var to = new Vector3f(a).fma(edges[k + 1], axis).add(centre);
++            var radius = quantile(band, p -> distanceToSegment(p, from, to), SKIN_PERCENTILE) + SKIN_MARGIN * thigh;
++            out.add(new Capsule(name + k, bone, from, to, radius, radius));
++        }
++    }
++
+     /** Hair: the chain's root hangs from the head or the neck. */
+     private static boolean isHair(List<Integer> members, List<SpringJointProto> joints,
+         Skeleton skeleton, String[] segment, int[] jointOfBone) {
+diff --git a/src/main/java/com/elfmcys/ysm/format/parser/HumanoidImport.java b/src/main/java/com/elfmcys/ysm/format/parser/HumanoidImport.java
+index e6faab62..eeae7229 100644
+--- a/src/main/java/com/elfmcys/ysm/format/parser/HumanoidImport.java
++++ b/src/main/java/com/elfmcys/ysm/format/parser/HumanoidImport.java
+@@ -370,7 +370,7 @@ final class HumanoidImport implements Closeable {
+                     source.antiClip && source.antiClipBackstop, source.antiClip && source.antiClipPush,
+                     source.antiClip && source.antiClipHemColliders, source.antiClip && source.antiClipHemLinks,
+                     source.antiClip && source.antiClipHemLinkCollision, source.antiClip && source.antiClipHemSync,
+-                    source.antiClip && source.antiClipPushSmooth,
++                    source.antiClip && source.antiClipPushSmooth, source.antiClip && source.antiClipPushSkin,
+                     source.clothColliders ? java.util.Set.copyOf(cloth.chains()) : java.util.Set.of(),
+                     source.antiClipHemChains,
+                     source.antiClip && source.antiClipInertia ? source.antiClipInertiaTurnLimit : 0f,
+diff --git a/src/main/java/com/elfmcys/ysm/format/parser/HumanoidMapping.java b/src/main/java/com/elfmcys/ysm/format/parser/HumanoidMapping.java
+index f37621fa..3e5f7cf3 100644
+--- a/src/main/java/com/elfmcys/ysm/format/parser/HumanoidMapping.java
++++ b/src/main/java/com/elfmcys/ysm/format/parser/HumanoidMapping.java
+@@ -157,7 +157,8 @@ final class HumanoidMapping {
+      * chains / let the upper skirt follow the thighs (both off by default but cloth colliders for PMX / PMD, see
+      * {@link ClothColliders} and {@link SpringTune#gachaDefaults}), optional "anti_clip",
+      * "anti_clip_colliders", "anti_clip_backstop", "anti_clip_push", "anti_clip_hem_colliders", "anti_clip_hem_links",
+-     * "anti_clip_hem_link_collision", "anti_clip_hem_sync", "anti_clip_push_smooth", "anti_clip_inertia": false to turn
++     * "anti_clip_hem_link_collision", "anti_clip_hem_sync", "anti_clip_push_smooth", "anti_clip_push_skin",
++     * "anti_clip_inertia": false to turn
+      * the anti-clip layers off (all on by default, see {@link AntiClip}), optional "anti_clip_inertia_turn_limit"
+      * (degrees per second), "anti_clip_inertia_move_limit" (model units per second; 0 turns a limit off),
+      * "anti_clip_world_inertia" (0..1) and "anti_clip_hem_chains" (bone names, one joint per chain, of the chains that
+@@ -580,6 +581,7 @@ final class HumanoidMapping {
+                     case "anti_clip_hem_link_collision" -> source.antiClipHemLinkCollision = on;
+                     case "anti_clip_hem_sync" -> source.antiClipHemSync = on;
+                     case "anti_clip_push_smooth" -> source.antiClipPushSmooth = on;
++                    case "anti_clip_push_skin" -> source.antiClipPushSkin = on;
+                     case "anti_clip_inertia" -> source.antiClipInertia = on;
+                     case "loco_transitions" -> source.locoTransitions = on;
+                     case "tac_reference" -> source.tacReference = on;
+diff --git a/src/main/java/com/elfmcys/ysm/format/parser/HumanoidSource.java b/src/main/java/com/elfmcys/ysm/format/parser/HumanoidSource.java
+index 32daa180..1495237c 100644
+--- a/src/main/java/com/elfmcys/ysm/format/parser/HumanoidSource.java
++++ b/src/main/java/com/elfmcys/ysm/format/parser/HumanoidSource.java
+@@ -236,7 +236,8 @@ final class HumanoidSource implements Closeable {
+      * vertices are pushed out of it after skinning ("anti_clip_push"); hems (skirts, dress hems) get rest-clear
+      * colliders and the proxy's legs ("anti_clip_hem_colliders"), links between neighbouring chains
+      * ("anti_clip_hem_links", with points along them kept out of the legs: "anti_clip_hem_link_collision"), leg sync
+-     * ("anti_clip_hem_sync") and a smooth push ("anti_clip_push_smooth"); "anti_clip": false turns all of them off.
++     * ("anti_clip_hem_sync") and a smooth push ("anti_clip_push_smooth"); the push also keeps cloth out of the legs'
++     * skin ("anti_clip_push_skin"); "anti_clip": false turns all of them off.
+      */
+     boolean antiClip = true;
+     boolean antiClipColliders = true;
+@@ -247,6 +248,7 @@ final class HumanoidSource implements Closeable {
+     boolean antiClipHemLinkCollision = true;
+     boolean antiClipHemSync = true;
+     boolean antiClipPushSmooth = true;
++    boolean antiClipPushSkin = true;
+     /**
+      * Inertia limits ({@link AntiClip}), on by default ("anti_clip_inertia"): spring tails stay behind in the world
+      * for at most "anti_clip_inertia_turn_limit" degrees of turn and "anti_clip_inertia_move_limit" model units of

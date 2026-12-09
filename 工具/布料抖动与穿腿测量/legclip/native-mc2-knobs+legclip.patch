@@ -1,0 +1,1663 @@
+diff --git a/modules/gfx/include/gfx/renderer/model_state.h b/modules/gfx/include/gfx/renderer/model_state.h
+index 6a02351..f09c21d 100644
+--- a/modules/gfx/include/gfx/renderer/model_state.h
++++ b/modules/gfx/include/gfx/renderer/model_state.h
+@@ -348,6 +348,13 @@ class ModelState {
+         // The particle whose tail is this joint's head; kPinned: the head
+         // follows the posed bones.
+         uint32_t parent = kPinned;
++        // A pivot particle (Magica Cloth 2 BoneCloth: every bone's pivot is a
++        // particle): the head of joint's bone where it is not the tail of the
++        // particle above it (a branch off the side of a bone, overlapping
++        // bones). It hangs from the pivot of joint `pivot` (the joint above)
++        // as a bone of its own, and the joint's tail particle hangs from it.
++        // kPinned: an ordinary particle (the joint's tail).
++        uint32_t pivot = kPinned;
+         // The chain (SpringIsland::chain_bounds index), and the colliders its
+         // joint's chain names but the island does not carry
+         // (SpringPlan::collider_refs[refs_first, + refs_count)).
+@@ -480,6 +487,15 @@ class ModelState {
+         std::vector<SpringIslandLink> links;
+         std::vector<uint32_t> colliders;
+         std::vector<uint32_t> collider_refs;
++        // kFixRestAllowance / kFixRenderReach (spring_physics.cc
++        // ColliderReach): how much farther than its hit radius a joint keeps
++        // from an outside collider's surface, per particle ref (aligned with
++        // collider_refs) and per joint and collider of its chain for the
++        // default springs (chain_extra[chain_extra_first[j] + k], k counting
++        // the chain's colliders). Empty without.
++        std::vector<float> collider_extra;
++        std::vector<uint32_t> chain_extra_first;
++        std::vector<float> chain_extra;
+         // Cloth island lanes: the particles by depth (the bones' turn), in
+         // the order of their chain constraints (a particle, its parent and
+         // the bones above) and of their collider contacts (a particle and its
+diff --git a/modules/gfx/src/renderer/spring_lanes.inc b/modules/gfx/src/renderer/spring_lanes.inc
+index ff67513..bf40b3d 100644
+--- a/modules/gfx/src/renderer/spring_lanes.inc
++++ b/modules/gfx/src/renderer/spring_lanes.inc
+@@ -323,8 +323,8 @@ struct Lanes {
+ 
+     // How far the island has turned each bone from its posed direction at
+     // the substep's start, and what that carries: the target and posed
+-    // directions and the limit space as the bone above turns them. Depth
+-    // batches: the bone above has turned.
++    // directions and the limit space as the bone above turns them, and an
++    // offset head (kFixOffsetHead). Depth batches: the bone above has turned.
+     template <typename Particles, typename Batches>
+     static void Turn(const IslandFields& f, const Particles& particles, const Batches& depths) {
+         for (size_t batch = 0; batch + 1 < depths.offsets.size(); ++batch) {
+@@ -334,22 +334,43 @@ struct Lanes {
+                 const auto& slots = lanes.item;
+                 const M live = Within(lanes.n) & Flags(f, slots, kLive);
+                 const M pinned = Flags(f, slots, kPinnedHead);
++                const M offset = Flags(f, slots, kOffsetHead);
++                const M fixed_head = pinned & ~offset;
+                 Slots parents;
+                 for (int lane = 0; lane < kLanes; ++lane) {
+                     const auto parent = particles[slots[lane]].parent;
+-                    parents[lane] = pinned[lane] != 0 || parent == UINT32_MAX ? slots[lane] : parent;
++                    parents[lane] =
++                        fixed_head[lane] != 0 || parent == UINT32_MAX ? slots[lane] : parent;
+                 }
+                 Mat above;
+                 for (int column = 0; column < 3; ++column) {
+                     for (int row = 0; row < 3; ++row) {
+                         above.m[column][row] =
+-                            Select(pinned, Splat(column == row ? 1.0f : 0.0f),
++                            Select(fixed_head, Splat(column == row ? 1.0f : 0.0f),
+                                    Gather(f.Field(kTurn + column * 3 + row), parents));
+                     }
+                 }
+                 const auto from = Rotate(above, Gather3(f, kPosed, slots));
+-                const auto head =
++                auto head =
+                     Select(pinned, Gather3(f, kHead, slots), Gather3(f, kStart, parents));
++                if (Any(live & offset)) {
++                    // Where the parent bone, turned from its head's place at
++                    // the substep's start, carries the offset head.
++                    const M parent_pinned = Flags(f, parents, kPinnedHead);
++                    Slots grandparents;
++                    for (int lane = 0; lane < kLanes; ++lane) {
++                        const auto above_parent = particles[parents[lane]].parent;
++                        grandparents[lane] = parent_pinned[lane] != 0 || above_parent == UINT32_MAX
++                                                 ? parents[lane]
++                                                 : above_parent;
++                    }
++                    const auto carried = Add(
++                        Select(parent_pinned, Gather3(f, kHead, parents),
++                               Gather3(f, kStart, grandparents)),
++                        Rotate(above, Gather3(f, kHeadOffset, slots)));
++                    Scatter3(f, kHead, slots, live & offset, carried);
++                    head = Select(offset, carried, head);
++                }
+                 const auto swing = RotationBetween(
+                     from, Normalize(Sub(Gather3(f, kStart, slots), head), from));
+                 const auto turn = Multiply(swing, above);
+@@ -390,11 +411,16 @@ struct Lanes {
+     // Along each chain the bone's length and bending, the stiffness toward
+     // the animated direction as the bones above now turn it, the tether, the
+     // angle limit (limit(slot, head, x) returns x limited); each correction's
+-    // velocity share stays out of a cloth piece's velocity.
++    // velocity share stays out of a cloth piece's velocity. fixes: the
++    // kFix* bits under measurement (spring_physics.cc).
+     template <typename Particles, typename Batches, typename Limit>
+     static void Chain(const IslandFields& f, const Particles& particles, const Batches& chains,
+-                      float substep_squared, const Limit& limit) {
++                      float substep_squared, uint32_t fixes, const Limit& limit) {
+         const auto squared = Splat(substep_squared);
++        const bool current = (fixes & kFixCurrentTurn) != 0;
++        const bool head_reaction = (fixes & kFixHeadReaction) != 0;
++        const bool bend_reaction = (fixes & kFixBendReaction) != 0;
++        const bool one_way = (fixes & (kFixOneWayStrands | kFixOneWayCloth)) != 0;
+         for (size_t batch = 0; batch + 1 < chains.offsets.size(); ++batch) {
+             for (auto first = chains.offsets[batch]; first < chains.offsets[batch + 1];
+                  first += kLanes) {
+@@ -427,8 +453,51 @@ struct Lanes {
+                     anchors[lane] = f.Word(kAnchor, slots[lane]);
+                 }
+                 auto head = Select(pinned, Gather3(f, kHead, slots), Gather3(f, kX, parents));
+-                const auto head_weight =
++                // kFixOffsetCurrent: an offset head where the parent bone
++                // carries it after the parent's own corrections this substep
++                // (Turn placed it as the substep started).
++                const M offset = (fixes & kFixOffsetCurrent) != 0 ? active & Flags(f, slots, kOffsetHead)
++                                                                   : M{};
++                if (Any(offset)) {
++                    Slots owner;
++                    Slots owner_above;
++                    for (int lane = 0; lane < kLanes; ++lane) {
++                        const auto parent = particles[slots[lane]].parent;
++                        owner[lane] = offset[lane] != 0 ? parent : slots[lane];
++                    }
++                    const M owner_pinned = Flags(f, owner, kPinnedHead);
++                    for (int lane = 0; lane < kLanes; ++lane) {
++                        const auto above = particles[owner[lane]].parent;
++                        owner_above[lane] =
++                            owner_pinned[lane] != 0 || above == UINT32_MAX ? owner[lane] : above;
++                    }
++                    Mat owner_turn;
++                    for (int column = 0; column < 3; ++column) {
++                        for (int row = 0; row < 3; ++row) {
++                            owner_turn.m[column][row] =
++                                Gather(f.Field(kTurn + column * 3 + row), owner);
++                        }
++                    }
++                    const auto owner_head = Select(owner_pinned, Gather3(f, kHead, owner),
++                                                   Gather3(f, kX, owner_above));
++                    const auto was = Rotate(owner_turn, Gather3(f, kPosed, owner));
++                    const auto now = Normalize(Sub(Gather3(f, kX, owner), owner_head), was);
++                    const auto carried = Add(
++                        owner_head,
++                        Rotate(RotationBetween(was, now),
++                               Rotate(owner_turn, Gather3(f, kHeadOffset, slots))));
++                    head = Select(offset, carried, head);
++                }
++                auto head_weight =
+                     Select(pinned, Splat(0.0f), Gather(f.Field(kInverseMass), parents));
++                // kFixOneWayStrands: a strand without lateral links moves
++                // no bone above it.
++                const M strand = (fixes & kFixOneWayCloth) != 0 ? ~M{}
++                                 : one_way                      ? ~Flags(f, slots, kLinked)
++                                                                : M{};
++                if (one_way) {
++                    head_weight = Select(strand, Splat(0.0f), head_weight);
++                }
+                 auto x = Gather3(f, kX, slots);
+                 auto from = Gather3(f, kVelocityFrom, slots);
+                 auto parent_from = Gather3(f, kVelocityFrom, parents);
+@@ -446,21 +515,69 @@ struct Lanes {
+                     Add(parent_from, Scale(Sub(head, head_before), Splat(kDistanceVelocityShare))),
+                     parent_from);
+                 // Bending toward the animated angle.
+-                const M bend = active & ~pinned & (attract >= Splat(0.0f));
++                // kFixMagicaAngle: Magica Cloth 2's angle restoration and
++                // limit replace the bend, the attraction and the limit here.
++                const M classic = (fixes & kFixMagicaAngle) != 0 ? M{} : ~M{};
++                const M bend = active & ~pinned & (attract >= Splat(0.0f)) & classic;
+                 auto above = Select(parent_pinned, Gather3(f, kHead, parents),
+                                     Gather3(f, kX, grandparents));
+-                const auto above_weight =
++                auto above_weight =
+                     Select(parent_pinned, Splat(0.0f), Gather(f.Field(kInverseMass), grandparents));
++                if (one_way) {
++                    above_weight = Select(strand, Splat(0.0f), above_weight);
++                }
+                 Pull(bend, above, above_weight, x, weight, Gather(f.Field(kBendRest), slots),
+                      attract * Splat(kIslandBendShare), squared);
+                 // The stiffness as an attraction toward the animated
+                 // direction.
+-                const M attracted = active & (attract >= Splat(0.0f));
+-                const auto target = Add(head, Scale(Gather3(f, kAim, slots), length));
+-                x = Select(attracted,
+-                           Add(x, Scale(Sub(target, x),
+-                                        weight / (weight + attract / squared))),
+-                           x);
++                const M attracted = active & (attract >= Splat(0.0f)) & classic;
++                auto aim = Gather3(f, kAim, slots);
++                // kFixCurrentTurn: the parent bone's turn since the
++                // substep's start (Turn) carries the target and the limit
++                // frame on.
++                Mat since{};
++                const M turned = current ? active & ~pinned : M{};
++                const auto parent_now = Normalize(Sub(head, above), aim);
++                if (current) {
++                    const auto parent_start = Normalize(
++                        Sub(Gather3(f, kStart, parents),
++                            Select(parent_pinned, Gather3(f, kHead, parents),
++                                   Gather3(f, kStart, grandparents))),
++                        parent_now);
++                    since = RotationBetween(parent_start, parent_now);
++                    aim = Select(turned, Rotate(since, aim), aim);
++                }
++                const auto target = Add(head, Scale(aim, length));
++                if (bend_reaction) {
++                    // The bend between this bone and the one above: the
++                    // tail toward the target, the head and the head above
++                    // turning the bone above back by the same torque.
++                    const auto error = Sub(target, x);
++                    const auto lever =
++                        Select(bend, length / Gather(f.Field(kLength), parents), Splat(0.0f));
++                    const auto across =
++                        Sub(error, Scale(parent_now, Dot(error, parent_now)));
++                    const auto head_lever = Splat(1.0f) + lever;
++                    const auto total = weight + head_weight * head_lever * head_lever +
++                                       above_weight * lever * lever + attract / squared;
++                    const auto step = Scale(error, Splat(1.0f) / total);
++                    const auto step_across = Scale(across, lever / total);
++                    x = Select(attracted, Add(x, Scale(step, weight)), x);
++                    head = Select(attracted, Sub(head, Scale(Add(step, step_across), head_weight)),
++                                  head);
++                    above = Select(attracted, Add(above, Scale(step_across, above_weight)), above);
++                } else if (head_reaction) {
++                    // The tail toward the target, the head away from it.
++                    const auto error = Sub(target, x);
++                    const auto total = weight + head_weight + attract / squared;
++                    x = Select(attracted, Add(x, Scale(error, weight / total)), x);
++                    head = Select(attracted, Sub(head, Scale(error, head_weight / total)), head);
++                } else {
++                    x = Select(attracted,
++                               Add(x, Scale(Sub(target, x),
++                                            weight / (weight + attract / squared))),
++                               x);
++                }
+                 // The tether to the chain's length.
+                 const auto anchor = Gather3(f, kHead, anchors);
+                 const auto reach = Sub(x, anchor);
+@@ -473,7 +590,13 @@ struct Lanes {
+                               Add(from, Scale(Sub(held, x), Splat(kTetherVelocityShare))), from);
+                 x = Select(tethered, held, x);
+                 // The angle limit.
+-                const M limited = active & Flags(f, slots, kLimited);
++                const M limited = active & Flags(f, slots, kLimited) & classic;
++                if (current && Any(limited & turned)) {
++                    const M carried = limited & turned;
++                    for (const auto field : {kLimitXTurned, kLimitYTurned, kLimitZTurned, kPosedTurned}) {
++                        Scatter3(f, field, slots, carried, Rotate(since, Gather3(f, field, slots)));
++                    }
++                }
+                 for (int lane = 0; lane < kLanes && Any(limited); ++lane) {
+                     if (limited[lane] == 0) {
+                         continue;
+@@ -573,7 +696,7 @@ struct Lanes {
+               typename Backstop>
+     static void Collide(const IslandFields& f, const Particles& particles, const Batches& batches,
+                         NearList& near, float sweep_from, float sweep_to, float front_share,
+-                        float front_ease, bool rings,
++                        float front_ease, bool rings, bool strand_colliders, bool piece_colliders,
+                         const Entry& entry, const Backstop& backstop) {
+         const auto from_share = Splat(sweep_from);
+         const auto own_side = Splat(rings ? kIslandOwnSide : INFINITY);
+@@ -601,7 +724,13 @@ struct Lanes {
+                         pinned[lane] != 0 || particle.parent == UINT32_MAX ? slots[lane]
+                                                                           : particle.parent;
+                     near_first[lane] = f.Word(kNearFirst, slots[lane]);
+-                    near_count[lane] = active[lane] != 0 ? f.Word(kNearCount, slots[lane]) : 0;
++                    // Linked strands (kLinked, kFixMagicaEdges) meet capsules
++                    // with their edges elsewhere.
++                    near_count[lane] = active[lane] != 0 && ((f.flags[slots[lane]] & kLinked) != 0
++                                                                 ? piece_colliders
++                                                                 : strand_colliders)
++                                           ? f.Word(kNearCount, slots[lane])
++                                           : 0;
+                     rounds = std::max(rounds, near_count[lane]);
+                     piece[lane] = particle.piece ? -1 : 0;
+                 }
+diff --git a/modules/gfx/src/renderer/spring_physics.cc b/modules/gfx/src/renderer/spring_physics.cc
+index e52a799..e4a8fee 100644
+--- a/modules/gfx/src/renderer/spring_physics.cc
++++ b/modules/gfx/src/renderer/spring_physics.cc
+@@ -7,6 +7,7 @@
+ #include <cfloat>
+ #include <chrono>
+ #include <cmath>
++#include <cstdlib>
+ #include <cstring>
+ #include <map>
+ #include <numeric>
+@@ -280,6 +281,123 @@ constexpr float kSeatLinkVelocityShare = 0.9f;
+ // old form to the new after a change.
+ constexpr float kMinTierRate = 10.0f;
+ constexpr float kTierBlendSeconds = 0.2f;
++// Cloth jitter fixes under measurement (cloth-jitter-plan.md; environment
++// YSM_SPRING_FIX, a bit set read once; 0 steps as before). F1, the island's
++// chain stiffness: kFixCurrentTurn takes the attraction's target and the
++// angle limit's frame from the parent bone's direction after its own
++// corrections this substep instead of its direction at the substep's start;
++// kFixHeadReaction moves the bone's head by the attraction's reaction (its
++// inverse mass), kFixBendReaction moves the head and the head of the bone
++// above as the bend between the two bones does (no net force or torque);
++// kFixOneWayStrands keeps the bone length and bending of a strand without
++// lateral links from moving the bones above it, kFixOneWayCloth that of every
++// island bone. F2, link edges against
++// capsules: kFixEdgeDrape leaves a link whose ends both rest on the capsule
++// to their own contacts and lets any other link's chord sink by its sagitta;
++// kFixEdgeCarry moves the velocity reference with the push. kFixOffsetHead: a
++// joint whose head is not its parent particle's tail hangs from where the
++// parent's turn carries its head (a pinned head moved every substep) instead
++// of from that tail.
++constexpr uint32_t kFixCurrentTurn = 1u << 0;
++constexpr uint32_t kFixHeadReaction = 1u << 1;
++constexpr uint32_t kFixBendReaction = 1u << 2;
++constexpr uint32_t kFixOneWayStrands = 1u << 3;
++constexpr uint32_t kFixEdgeDrape = 1u << 4;
++constexpr uint32_t kFixEdgeCarry = 1u << 5;
++constexpr uint32_t kFixOneWayCloth = 1u << 6;
++constexpr uint32_t kFixOffsetHead = 1u << 7;
++// kFixOffsetCurrent: the offset head follows the parent's corrections within
++// the substep (Chain), not only its turn at the substep's start.
++constexpr uint32_t kFixOffsetCurrent = 1u << 8;
++// Diagnosis only: no link edges at all.
++constexpr uint32_t kFixNoEdges = 1u << 9;
++// kFixOffsetStrands: offset heads only for particles no lateral link ends at
++// (ribbons, bows, hair; a linked cloth column keeps hanging from the tail).
++constexpr uint32_t kFixOffsetStrands = 1u << 10;
++// kFixEdgeContact: a link edge's push registers a contact of the edge, so
++// the velocity pass stops its approach (no bounce).
++constexpr uint32_t kFixEdgeContact = 1u << 11;
++// kFixEdgeMoving: link edges only against capsules that moved more than
++// kEdgeStillMotion (model units) since the previous step.
++constexpr uint32_t kFixEdgeMoving = 1u << 12;
++constexpr float kEdgeStillMotion = 0.0025f;
++// kFixPivots: Magica Cloth 2's bone pivots as particles (SpringIslandParticle
++// pivot) where a bone's pivot lies more than kPivotGap (model units) from the
++// tail of the joint above.
++constexpr uint32_t kFixPivots = 1u << 13;
++constexpr float kPivotGap = 0.001f;
++// kFixMagicaContacts: Magica Cloth 2's collision (ColliderCollisionConstraint):
++// cloth pieces collide by their edges (bones and lateral links, Edge mode),
++// other strands by their points (Point mode); a particle's pushes are
++// averaged over its colliders and edges and scaled by how much their normals
++// agree; no hold band, no contact velocity stop; the friction is continuous
++// (1 at the surface, 0 a particle radius away).
++constexpr uint32_t kFixMagicaContacts = 1u << 14;
++// kFixMagicaEdges: linked strands (cloth) meet capsules with their bones and
++// lateral links only (Magica Cloth 2 Edge mode) instead of the island's tail,
++// bone and link-edge contacts.
++constexpr uint32_t kFixMagicaEdges = 1u << 15;
++// kFixMagicaAngle: Magica Cloth 2's angle restoration and limit
++// (AngleConstraint) instead of the chain's attraction, bend and limit: each
++// bone turns toward its animated (base pose) vector, not the direction its
++// parent's simulated turn carries, about a point between its ends that moves
++// from 0.1 to 0.5 of the bone over kMagicaAngleIterations passes; both ends
++// move; kMagicaRestorationVelocityShare / kMagicaLimitVelocityShare of the
++// moves stay out of the velocity; limits turn the bone about 0.4 of it.
++constexpr uint32_t kFixMagicaAngle = 1u << 16;
++constexpr int kMagicaAngleIterations = 3;
++constexpr float kMagicaRestorationVelocityShare = 0.8f;
++constexpr float kMagicaLimitVelocityShare = 0.9f;
++constexpr float kMagicaLimitCenter = 0.4f;
++// kFixAnimatedColliders: colliders on simulated bones are read at their
++// animated pose (Magica Cloth 2 reads them after the animator), not where the
++// previous step's simulation left them.
++constexpr uint32_t kFixAnimatedColliders = 1u << 17;
++// kFixPairStartNormals: a same-layer cloth pair pushes apart along the
++// separation of its segments at the substep's start (each keeps its own
++// side), not toward the side the animated pose has.
++constexpr uint32_t kFixPairStartNormals = 1u << 18;
++// kFixRestAllowance: a joint's contacts with an outside collider allow its
++// rest overlap (a negative particle radius per joint and collider, see
++// ColliderReach): cloth the bind pose already holds inside a collider (a
++// skirt lying on a thigh fitted to the skin, a hit radius larger than the
++// rest clearance) stays as deep as at rest instead of being pushed out at
++// rest, so colliders can keep their full size for every other joint.
++constexpr uint32_t kFixRestAllowance = 1u << 19;
++// kFixRenderReach: a joint's particle radius against an outside collider
++// covers the rendered surface it drives (Magica Cloth 2 BoneCloth's particle
++// radius, measured instead of authored): the 95th percentile of how far the
++// rest vertices its bone carries reach from the bone toward the collider, at
++// most kRenderReachLimit; with the rest allowance (implied), so the rest pose
++// is unchanged and the drawn cloth, not only the bone, stays out of a leg.
++constexpr uint32_t kFixRenderReach = 1u << 20;
++constexpr float kRenderReachLimit = 0.2f;
++// A vertex the joint carries: its owner (the nearest joint at or above a
++// bone) holds at least this share of its weight.
++constexpr float kRenderReachWeight = 0.4f;
++constexpr float kRenderReachPercentile = 0.95f;
++// Only the outer part of a bone (from this share of the way to its tail)
++// counts toward its rest overlap: a contact near the head is the parent's
++// (or the pinned root's, often held inside a hip capsule by design).
++constexpr float kAllowanceBoneFrom = 0.5f;
++// kFixOffsetHead: a head this far (model units) from the parent particle's
++// animated tail is offset.
++constexpr float kOffsetHeadGap = 0.001f;
++// kFixEdgeDrape: a link wraps a capsule (both ends on it, kept out by their
++// own contacts) while the ends subtend at most acos of this at its axis;
++// wider, the capsule stands between the strands and the link keeps it out.
++// The chord's sagitta is allowed in full up to kEdgeSagittaCosine and fades
++// out by a right angle.
++constexpr float kEdgeWrapCosine = -0.5f;
++constexpr float kEdgeSagittaCosine = 0.5f;
++
++uint32_t SpringFixes() {
++    static const uint32_t fixes = [] {
++        const auto* value = std::getenv("YSM_SPRING_FIX");
++        return value != nullptr ? static_cast<uint32_t>(std::strtoul(value, nullptr, 0)) : 0u;
++    }();
++    return fixes;
++}
+ 
+ using Vec3 = std::array<float, 3>;
+ 
+@@ -959,7 +1077,18 @@ constexpr uint32_t kBackstopTailRadius = 101;
+ constexpr uint32_t kSeat = 102;
+ constexpr uint32_t kBackstopSeat = 103;
+ constexpr uint32_t kLinkBefore = 104;
+-constexpr uint32_t kValueCount = 107;
++// A fixed step (kFixOffsetHead): an offset head's place relative to its parent
++// bone's head, both as animated.
++constexpr uint32_t kHeadOffset = 107;
++// A substep (kFixMagicaContacts): the collision pushes summed over the edges
++// ending at a particle (Magica Cloth 2 SumEdgeConstraint), their normals and
++// count, the nearest surface's velocity and the largest friction.
++constexpr uint32_t kEdgeSum = 110;
++constexpr uint32_t kEdgeNormal = 113;
++constexpr uint32_t kEdgeSurface = 116;
++constexpr uint32_t kEdgeCount = 119;
++constexpr uint32_t kEdgeFriction = 120;
++constexpr uint32_t kValueCount = 121;
+ 
+ // A cloth island particle's words (SpringIsland::words), as its values: this
+ // step the particle whose head pins the chain (the root, or the first below a
+@@ -972,7 +1101,9 @@ constexpr uint32_t kNearFirst = 1;
+ constexpr uint32_t kNearCount = 2;
+ constexpr uint32_t kContactCollider = 3;
+ constexpr uint32_t kKept = 4;
+-constexpr uint32_t kWordCount = kKept + 4;
++// kFixOffsetStrands: the lateral links ending at the particle, this step.
++constexpr uint32_t kLinkEnds = kKept + 4;
++constexpr uint32_t kWordCount = kLinkEnds + 1;
+ 
+ // A cloth island particle's flags this step (SpringIsland::flags): whether it
+ // stepped, its head is pinned, it is held (HOLD), limited, has a backstop that
+@@ -984,6 +1115,10 @@ constexpr uint32_t kLimited = 1u << 3;
+ constexpr uint32_t kBackstop = 1u << 4;
+ constexpr uint32_t kBackstopActive = 1u << 5;
+ constexpr uint32_t kTouched = 1u << 6;
++// kFixOneWayStrands: the particle is an end of a lateral link.
++constexpr uint32_t kLinked = 1u << 7;
++// kFixOffsetHead: the pinned head is offset (moves with the parent's turn).
++constexpr uint32_t kOffsetHead = 1u << 8;
+ 
+ // The cloth island's particles field by field.
+ struct IslandFields {
+@@ -1107,6 +1242,130 @@ void WithLanes(Body&& body) {
+ #endif
+     body.template operator()<lanes_generic::Lanes>();
+ }
++
++// kFixRestAllowance / kFixRenderReach: how much farther than its hit radius
++// a joint keeps from an outside collider's surface (less: negative), from
++// the bind pose. Its particle radius r is the hit radius or, with the render
++// reach, the rendered surface its bone carries toward the collider; its rest
++// overlap with the collider (its tail, the outer part of its bone and the
++// given chords, its lateral links) is allowed, so it touches the collider at
++// rest where the bind pose holds it inside: extra = r - hit - overlap.
++class ColliderReach {
++   public:
++    ColliderReach(const bake::BakedModel& model, bool render) : joints_(model.Springs().joints) {
++        if (!render) {
++            return;
++        }
++        const auto& bones = model.Bones().list;
++        // The joint that turns each bone: the nearest at or above it
++        // (baked order puts parents first).
++        std::vector<uint32_t> owner(bones.size(), UINT32_MAX);
++        for (uint32_t index = 0; index < joints_.size(); ++index) {
++            owner[joints_[index].bone] = index;
++        }
++        for (uint32_t bone = 0; bone < bones.size(); ++bone) {
++            const auto parent = bones[bone].parent_index;
++            if (owner[bone] == UINT32_MAX && parent < bone) {
++                owner[bone] = owner[parent];
++            }
++        }
++        // The rest vertices each joint carries (owner of most of their
++        // weight), joint by joint.
++        std::vector<std::pair<uint32_t, Vec3>> carried;
++        model.VisitCubes([&](const auto& cubes) {
++            for (const auto& block : cubes.mesh.blocks) {
++                for (size_t lane = 0; lane < block.vertex_count; ++lane) {
++                    std::array<uint32_t, 4> who{};
++                    std::array<float, 4> weight{};
++                    size_t owners = 0;
++                    float total = 0.0f;
++                    for (size_t k = 0; k < block.joint_count; ++k) {
++                        const auto w = block.weight[k][lane];
++                        total += w;
++                        const auto bone = block.joint[k];
++                        const auto joint = bone < bones.size() ? owner[bone] : UINT32_MAX;
++                        if (joint == UINT32_MAX || !(w > 0.0f)) {
++                            continue;
++                        }
++                        size_t slot = 0;
++                        while (slot < owners && who[slot] != joint) {
++                            ++slot;
++                        }
++                        if (slot == owners) {
++                            who[owners++] = joint;
++                        }
++                        weight[slot] += w;
++                    }
++                    size_t best = 0;
++                    for (size_t slot = 1; slot < owners; ++slot) {
++                        best = weight[slot] > weight[best] ? slot : best;
++                    }
++                    if (owners != 0 && weight[best] >= kRenderReachWeight * total) {
++                        carried.emplace_back(who[best], Vec3{block.pos[0][lane], block.pos[1][lane],
++                                                             block.pos[2][lane]});
++                    }
++                }
++            }
++        });
++        first_.assign(joints_.size() + 1, 0);
++        for (const auto& entry : carried) {
++            ++first_[entry.first + 1];
++        }
++        std::partial_sum(first_.begin(), first_.end(), first_.begin());
++        points_.resize(carried.size());
++        auto next = first_;
++        for (const auto& entry : carried) {
++            points_[next[entry.first]++] = entry.second;
++        }
++    }
++
++    // The joint's extra reach against the collider for its bone from head to
++    // tail (carried: its rendered surface counts) and its chords.
++    float Extra(uint32_t joint, const bake::SpringCollider& collider, const Vec3& head,
++                const Vec3& tail, bool carried, std::span<const std::array<Vec3, 2>> chords) {
++        if (collider.type != bake::SpringColliderType::kOutside) {
++            return 0.0f;
++        }
++        const Vec3 a{collider.head[0], collider.head[1], collider.head[2]};
++        const Vec3 b{collider.tail[0], collider.tail[1], collider.tail[2]};
++        const auto hit = joints_[joint].hit_radius;
++        auto radius = hit;
++        if (carried && !first_.empty() && first_[joint] < first_[joint + 1]) {
++            const auto shares = ClosestBetweenSegments(head, tail, a, b);
++            const auto toward = Sub(Lerp(a, b, shares.q), Lerp(head, tail, shares.p));
++            const auto length = Length(toward);
++            if (length > kEpsilon) {
++                const auto unit = Scale(toward, 1.0f / length);
++                scratch_.clear();
++                for (auto k = first_[joint]; k < first_[joint + 1]; ++k) {
++                    const auto& point = points_[k];
++                    scratch_.push_back(Dot(Sub(point, ClosestOnSegment(point, head, tail)), unit));
++                }
++                const auto rank = static_cast<size_t>(kRenderReachPercentile *
++                                                      static_cast<float>(scratch_.size() - 1));
++                std::nth_element(scratch_.begin(), scratch_.begin() + static_cast<std::ptrdiff_t>(rank),
++                                 scratch_.end());
++                radius = std::max(hit, std::min(scratch_[rank], kRenderReachLimit));
++            }
++        }
++        const auto apart = [&](const Vec3& p0, const Vec3& p1) {
++            const auto shares = ClosestBetweenSegments(p0, p1, a, b);
++            return Length(Sub(Lerp(p0, p1, shares.p), Lerp(a, b, shares.q)));
++        };
++        auto distance = apart(Lerp(head, tail, kAllowanceBoneFrom), tail);
++        for (const auto& chord : chords) {
++            distance = std::min(distance, apart(chord[0], chord[1]));
++        }
++        return radius - hit - std::max(collider.radius + radius - distance, 0.0f);
++    }
++
++   private:
++    const std::vector<bake::SpringJoint>& joints_;
++    // Per joint, the rest vertices it carries: points_[first_[j], first_[j + 1]).
++    std::vector<uint32_t> first_;
++    std::vector<Vec3> points_;
++    std::vector<float> scratch_;
++};
+ }  // namespace
+ 
+ PhysicsFrame PhysicsFrame::Unpack(std::span<const float, kFloatCount> packed) {
+@@ -1225,18 +1484,54 @@ std::shared_ptr<const ModelState::SpringPlan> ModelState::BuildSpringPlan(
+         }
+         auto& particles = plan->particles;
+         std::vector<uint32_t> slot_of(joints.size(), kPinned);
++        // The particle at each island joint's pivot: the tail particle above
++        // it, its own pivot particle, or kPinned (the posed bones).
++        std::vector<uint32_t> pivot_slot(joints.size(), kPinned);
++        const bool pivots = (SpringFixes() & kFixPivots) != 0;
+         uint32_t chains = 0;
+         for (uint32_t index = 0; index < joints.size(); ++index) {
+             if (member[index] == 0) {
+                 continue;
+             }
++            const auto above = owner(bones[joints[index].bone].parent_index);
++            auto parent = above != UINT32_MAX && member[above] != 0 ? slot_of[above] : kPinned;
++            // Magica Cloth 2 BoneCloth simulates every bone's pivot: a bone
++            // whose pivot is not the tail of the joint above (a branch off
++            // the side of that bone, overlapping bones, a tail averaging two
++            // children) hangs from that joint's pivot through a pivot
++            // particle of its own instead.
++            if (pivots && parent != kPinned) {
++                const auto point = [&](uint32_t bone) {
++                    const auto& pivot = bones[bone].pivot;
++                    return Vec3{pivot[0] * kModelUnit, pivot[1] * kModelUnit,
++                                pivot[2] * kModelUnit};
++                };
++                const auto head = point(joints[index].bone);
++                const auto& tail = joints[above].tail;
++                if (Length(Sub(head, Vec3{tail[0], tail[1], tail[2]})) > kPivotGap) {
++                    if (Length(Sub(head, point(joints[above].bone))) <= kPivotGap) {
++                        // At the pivot of the joint above (a twin bone):
++                        // it hangs from what that joint hangs from.
++                        parent = pivot_slot[above];
++                    } else {
++                        const auto slot = static_cast<uint32_t>(particles.size());
++                        auto& particle = particles.emplace_back();
++                        particle.joint = index;
++                        particle.pivot = above;
++                        particle.parent = pivot_slot[above];
++                        particle.chain = particle.parent == kPinned
++                                             ? chains++
++                                             : particles[particle.parent].chain;
++                        parent = slot;
++                    }
++                }
++            }
++            pivot_slot[index] = parent;
+             const auto slot = static_cast<uint32_t>(particles.size());
+             slot_of[index] = slot;
+             auto& particle = particles.emplace_back();
+             particle.joint = index;
+-            const auto above = owner(bones[joints[index].bone].parent_index);
+-            particle.parent =
+-                above != UINT32_MAX && member[above] != 0 ? slot_of[above] : kPinned;
++            particle.parent = parent;
+             particle.chain =
+                 particle.parent == kPinned ? chains++ : particles[particle.parent].chain;
+         }
+@@ -1584,6 +1879,62 @@ std::shared_ptr<const ModelState::SpringPlan> ModelState::BuildSpringPlan(
+             }
+         }
+     }
++    // kFixRestAllowance / kFixRenderReach: the joints' extra reach against
++    // the outside colliders they may touch (ColliderReach), in the bind pose.
++    if ((SpringFixes() & (kFixRestAllowance | kFixRenderReach)) != 0) {
++        ColliderReach reach(model, (SpringFixes() & kFixRenderReach) != 0);
++        const auto pivot_of = [&](uint32_t bone) {
++            const auto& pivot = bones[bone].pivot;
++            return Vec3{pivot[0] * kModelUnit, pivot[1] * kModelUnit, pivot[2] * kModelUnit};
++        };
++        const auto tail_of = [&](uint32_t joint) {
++            const auto& tail = joints[joint].tail;
++            return Vec3{tail[0], tail[1], tail[2]};
++        };
++        plan->chain_extra_first.assign(joints.size() + 1, 0);
++        for (uint32_t index = 0; index < joints.size(); ++index) {
++            const auto& joint = joints[index];
++            plan->chain_extra_first[index] = static_cast<uint32_t>(plan->chain_extra.size());
++            for (auto ref = springs.chain_offsets[joint.chain];
++                 ref < springs.chain_offsets[joint.chain + 1]; ++ref) {
++                plan->chain_extra.push_back(reach.Extra(index, colliders[springs.chain_colliders[ref]],
++                                                        pivot_of(joint.bone), tail_of(index), true, {}));
++            }
++        }
++        plan->chain_extra_first[joints.size()] = static_cast<uint32_t>(plan->chain_extra.size());
++        // Island particles: a tail particle's bone and the lateral links it
++        // starts; a pivot particle's bone from the pivot above to its own.
++        constexpr auto kPinned = SpringIslandParticle::kPinned;
++        const auto& particles = plan->particles;
++        const auto rest_of = [&](uint32_t slot) {
++            const auto& particle = particles[slot];
++            return particle.pivot != kPinned ? pivot_of(joints[particle.joint].bone)
++                                             : tail_of(particle.joint);
++        };
++        std::vector<std::array<Vec3, 2>> chords;
++        plan->collider_extra.resize(plan->collider_refs.size(), 0.0f);
++        for (uint32_t slot = 0; slot < particles.size(); ++slot) {
++            const auto& particle = particles[slot];
++            const bool pivot = particle.pivot != kPinned;
++            const auto head =
++                pivot_of(joints[pivot ? particle.pivot : particle.joint].bone);
++            chords.clear();
++            for (const auto& link : plan->links) {
++                if (link.a == slot) {
++                    const auto b = rest_of(link.b);
++                    chords.push_back({rest_of(slot), link.c == kPinned
++                                                         ? b
++                                                         : Lerp(b, rest_of(link.c), link.share)});
++                }
++            }
++            for (auto ref = particle.refs_first; ref < particle.refs_first + particle.refs_count;
++                 ++ref) {
++                plan->collider_extra[ref] = reach.Extra(
++                    particle.joint, colliders[plan->collider_refs[ref]], head, rest_of(slot), !pivot,
++                    chords);
++            }
++        }
++    }
+     return plan;
+ }
+ 
+@@ -1672,7 +2023,7 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+         if (!same_springs || switched) {
+             auto& island = spring_island_;
+             // The plan's particles at their defaults, field by field.
+-            static_assert(kWordCount == kKept + SpringIslandParticle::kKeptContacts);
++            static_assert(kLinkEnds == kKept + SpringIslandParticle::kKeptContacts);
+             const auto count = static_cast<uint32_t>(plan->particles.size());
+             island.count = count;
+             island.stride = (count + kLaneAlign - 1) / kLaneAlign * kLaneAlign;
+@@ -1930,15 +2281,20 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+     };
+     // A collider's ends now: as the previous fixed step left them for
+     // colliders on simulated bones, else carried by their bone's pose.
++    const bool animated_colliders = (SpringFixes() & kFixAnimatedColliders) != 0;
+     const auto collider_ends = [&](size_t index, Vec3& head, Vec3& tail) {
+         const auto& ends = spring_collider_ends_[index];
+-        if (ends.moving && ends.valid) {
++        if (ends.moving && ends.valid && !animated_colliders) {
+             head = ends.head;
+             tail = ends.tail;
+             return;
+         }
++        // kFixAnimatedColliders: a collider on a simulated bone where the
++        // animation puts it.
+         const auto& collider = colliders[index];
+-        const auto& pose = bone_poses_[collider.bone].pose;
++        const auto& pose = (animated_colliders && ends.moving ? spring_animated_poses_
++                                                              : bone_poses_)[collider.bone]
++                               .pose;
+         head = TransformPoint(pose, collider.head);
+         tail = TransformPoint(pose, collider.tail);
+     };
+@@ -2143,7 +2499,10 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+                     }
+                     continue;
+                 }
+-                const auto reach = collider.radius + joint.hit_radius;
++                auto reach = collider.radius + joint.hit_radius;
++                if (!plan.chain_extra.empty()) {
++                    reach += plan.chain_extra[plan.chain_extra_first[index] + (ref - first)];
++                }
+                 // Neither the tail nor the bone can touch a capsule whose
+                 // bounding sphere is out of reach of the bone's.
+                 if (Length(Sub(Scale(Add(axis_head, axis_tail), 0.5f),
+@@ -2642,6 +3001,7 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+         const auto eased = kIslandEaseSpeed * substep_seconds;
+         const auto ease = rings ? eased : INFINITY;
+         const auto drift = Scale(velocity_estimate, 1.0f - kAirDrag);
++        const auto fixes = SpringFixes();
+         const auto setup_start = stats != nullptr ? std::chrono::steady_clock::now()
+                                                   : std::chrono::steady_clock::time_point{};
+         // The time since the previous call into a substep phase (statistics).
+@@ -2819,14 +3179,31 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+         for (auto& bound : island.chain_bounds) {
+             bound = {FLT_MAX, FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX, -FLT_MAX};
+         }
++        // kFixOffsetStrands: how many lateral links end at each particle.
++        if ((fixes & kFixOffsetStrands) != 0) {
++            std::fill_n(f.words.data() + size_t{kLinkEnds} * island.stride, island.stride, 0u);
++            for (const auto& link : plan.links) {
++                for (const auto slot : {link.a, link.b, link.c}) {
++                    if (slot != kPinned) {
++                        ++f.Word(kLinkEnds, slot);
++                    }
++                }
++            }
++        }
+         for (uint32_t slot = 0; slot < count; ++slot) {
+             const auto& particle = fixed[slot];
++            const bool was_live = f.Has(slot, kLive);
+             f.flags[slot] &= ~kLive;
+             const auto index = particle.joint;
+             const auto& joint = joints[index];
+             auto& tail = spring_tails_[index];
++            const bool fresh = !tail.live;
+             Animated animated;
+-            if (!begin(index, animated)) {
++            // A pivot particle (kFixPivots): the bone from the pivot of the
++            // joint above to this joint's pivot, both as animated.
++            const bool pivot = particle.pivot != kPinned;
++            Animated above;
++            if (!begin(index, animated) || (pivot && !animate(joints[particle.pivot], above))) {
+                 for (uint32_t k = 0; k < kKeptContacts; ++k) {
+                     f.Word(kKept + k, slot) = SpringStats::kNone;
+                 }
+@@ -2834,17 +3211,37 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+                 f.At(kStick, slot) = 0.0f;
+                 continue;
+             }
++            if (pivot) {
++                const auto offset = Sub(animated.head, above.head);
++                animated = {above.head, Normalize(offset, animated.direction), Length(offset)};
++            }
+             const bool held_tail = tail.holding && held(index);
+-            const bool pinned_head = particle.parent == kPinned || !live(particle.parent);
+             const auto parent = particle.parent;
++            // kFixOffsetHead: a bone that does not hang from its parent
++            // particle's tail (it branches off the side of the bone above)
++            // hangs from where that bone carries its head, a pinned head the
++            // parent's turn moves every substep (Turn).
++            const bool offset_head =
++                (fixes & kFixOffsetHead) != 0 && parent != kPinned && live(parent) &&
++                ((fixes & kFixOffsetStrands) == 0 || f.Word(kLinkEnds, slot) == 0) &&
++                Length(Sub(animated.head, Add(f.Get(kHead, parent), Scale(f.Get(kPosed, parent),
++                                                                          f.At(kLength, parent))))) >
++                    kOffsetHeadGap;
++            const bool pinned_head = parent == kPinned || !live(parent) || offset_head;
+             f.Word(kAnchor, slot) = pinned_head ? slot : f.Word(kAnchor, parent);
++            if (offset_head) {
++                f.Set(kHeadOffset, slot, Sub(animated.head, f.Get(kHead, parent)));
++            }
+             auto target = animated;
+-            sync(joint, target);
++            if (!pivot) {
++                sync(joint, target);
++            }
+             f.Set(kHead, slot, animated.head);
+             f.Set(kPosed, slot, animated.direction);
+             f.Set(kDirection, slot, target.direction);
+             f.At(kLength, slot) = animated.length;
+-            const auto frame = limit_frame(joint, animated);
++            auto frame = limit_frame(joint, animated);
++            frame.limited = frame.limited && !pivot;
+             f.Set(kLimitX, slot, frame.x);
+             f.Set(kLimitY, slot, frame.y);
+             f.Set(kLimitZ, slot, frame.z);
+@@ -2867,12 +3264,19 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+                   : joint.air_drag > 0.0f ? Scale(velocity_estimate, 1.0f - joint.air_drag)
+                                           : drift);
+             f.At(kInverseMass, slot) = held_tail ? 0.0f : 1.0f;
+-            const auto x = tail.current;
++            // A pivot particle continues from where the island left it; the
++            // joint's tail carries its own state.
++            const bool continued = pivot && was_live && !fresh;
++            const auto x = !pivot     ? tail.current
++                           : continued ? f.Get(kX, slot)
++                                       : Add(animated.head, Scale(animated.direction, animated.length));
+             f.Set(kX, slot, x);
+             f.Set(kStart, slot, x);
+-            auto velocity = held_tail ? Vec3{}
+-                                      : Scale(Sub(tail.current, tail.previous),
+-                                              1.0f / kFixedStepSeconds);
++            auto velocity = held_tail   ? Vec3{}
++                            : !pivot    ? Scale(Sub(tail.current, tail.previous),
++                                                1.0f / kFixedStepSeconds)
++                            : continued ? f.Get(kVelocity, slot)
++                                        : Vec3{};
+             if (joint.body_carry > 0.0f && !centered && !held_tail) {
+                 velocity = Sub(velocity, Scale(step_change, joint.body_carry));
+             }
+@@ -2893,12 +3297,12 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+             // backstop (eased below).
+             const auto base = Add(animated.head, Scale(target.direction, animated.length));
+             f.Set(kBase, slot, base);
+-            auto front = joint.cloth_layer != 0 && joint.cloth_outward[2] < -0.5f ? 1.0f : 0.0f;
++            auto front = !pivot && joint.cloth_layer != 0 && joint.cloth_outward[2] < -0.5f ? 1.0f : 0.0f;
+             const auto subtree_end = bones[joint.bone].subtree_end;
+             const auto& joint_pose = spring_animated_poses_[joint.bone].pose;
+             bool backstop = false;
+             f.At(kBackstopSeat, slot) = 0.0f;
+-            if (joint.backstop != 0) {
++            if (joint.backstop != 0 && !pivot) {
+                 const auto& capsule = springs.body[joint.backstop - 1];
+                 if (bone_visited_[capsule.bone] != 0 &&
+                     !(capsule.bone >= joint.bone && capsule.bone < subtree_end)) {
+@@ -2917,14 +3321,26 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+                 band > 0.0f && backstop &&
+                 kept(slot, SpringStats::kBackstop | (joint.backstop - 1));
+             f.flags[slot] = kLive | (held_tail ? kHeld : 0u) | (pinned_head ? kPinnedHead : 0u) |
+-                            (frame.limited ? kLimited : 0u) | (backstop ? kBackstop : 0u) |
+-                            (backstop_active ? kBackstopActive : 0u);
+-            // Where the bone may get to this step, and how far that is.
+-            const auto head = pinned_head ? animated.head : f.Get(kX, parent);
++                            (offset_head ? kOffsetHead : 0u) | (frame.limited ? kLimited : 0u) |
++                            (backstop ? kBackstop : 0u) | (backstop_active ? kBackstopActive : 0u);
++            // Where the bone may get to this step, and how far that is (an
++            // offset head about where the parent's swing carries it now).
++            auto carried = animated.head;
++            if (offset_head) {
++                const auto parent_head =
++                    pinned(parent) ? f.Get(kHead, parent) : f.Get(kX, fixed[parent].parent);
++                mat3 swing;
++                RotationBetween(f.Get(kPosed, parent),
++                                Normalize(Sub(f.Get(kX, parent), parent_head), f.Get(kPosed, parent)),
++                                swing);
++                carried = Add(parent_head, Rotate(swing, f.Get(kHeadOffset, slot)));
++            }
++            const auto head = offset_head ? carried : pinned_head ? animated.head : f.Get(kX, parent);
+             const auto head_next =
+-                pinned_head ? animated.head
+-                            : Add(f.Get(kX, parent),
+-                                  Scale(f.Get(kVelocity, parent), step));
++                offset_head  ? Add(carried, Scale(f.Get(kVelocity, parent), step))
++                : pinned_head ? animated.head
++                              : Add(f.Get(kX, parent),
++                                    Scale(f.Get(kVelocity, parent), step));
+             const auto tail_next = Add(x, Scale(velocity, step));
+             const auto slack = kIslandMargin + Length(gravity) * step * step;
+             f.At(kReach, slot) = slack + std::max(Length(Sub(head_next, head)),
+@@ -2961,8 +3377,15 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+                                            : ends;
+                 near.old_head = {old_ends[0], old_ends[1], old_ends[2]};
+                 near.old_tail = {old_ends[3], old_ends[4], old_ends[5]};
++                // kFixRestAllowance / kFixRenderReach: the capsule as thick as
++                // this particle meets it (ColliderReach).
++                auto radius = collider.radius;
++                if (!plan.collider_extra.empty() &&
++                    collider.type == bake::SpringColliderType::kOutside) {
++                    radius = std::max(radius + plan.collider_extra[ref], 0.0f);
++                }
+                 if (collider.type == bake::SpringColliderType::kOutside) {
+-                    const auto reach = collider.radius + joint.hit_radius + band;
++                    const auto reach = radius + joint.hit_radius + band;
+                     bool apart = false;
+                     for (int axis = 0; axis < 3 && !apart; ++axis) {
+                         apart = std::min({near.head[axis], near.tail[axis], near.old_head[axis],
+@@ -2978,7 +3401,7 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+                         continue;
+                     }
+                 }
+-                near.radius = collider.radius;
++                near.radius = radius;
+                 near.index = collider_index;
+                 near.type = collider.type;
+                 near.seat = collider.type == bake::SpringColliderType::kOutside
+@@ -2986,7 +3409,7 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+                                 : 0.0f;
+                 seat = std::max(seat, near.seat);
+                 const auto& motion = spring_collider_ends_[collider_index];
+-                near.moving = motion.moving && motion.valid;
++                near.moving = motion.moving && motion.valid && !animated_colliders;
+                 if (near.moving) {
+                     near.head_velocity = Scale(motion.head_step, 1.0f / step);
+                     near.tail_velocity = Scale(motion.tail_step, 1.0f / step);
+@@ -3024,6 +3447,17 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+             }
+             f.At(kFront, slot) = front;
+         }
++        // kFixOneWayStrands: the ends of lateral links (cloth pieces) keep
++        // moving the bones above them.
++        if ((fixes & (kFixOneWayStrands | kFixMagicaEdges)) != 0) {
++            for (const auto& link : plan.links) {
++                for (const auto slot : {link.a, link.b, link.c}) {
++                    if (slot != kPinned) {
++                        f.flags[slot] |= kLinked;
++                    }
++                }
++            }
++        }
+ 
+         // The pairs of chains whose bounds overlap this step whose own bounds
+         // overlap and whose bones are in reach of each other at its start;
+@@ -3190,7 +3624,8 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+                 const auto head_before = head;
+                 auto x = f.Get(kX, slot);
+                 const auto before = x;
+-                pull(head, head_mass(slot), x, f.At(kInverseMass, slot), f.At(kLength, slot), 0.0f);
++                pull(head, (fixes & kFixOneWayCloth) != 0 ? 0.0f : head_mass(slot), x,
++                     f.At(kInverseMass, slot), f.At(kLength, slot), 0.0f);
+                 put(head_spot, head);
+                 f.Set(kX, slot, x);
+                 carry(slot, before, kDistanceVelocityShare);
+@@ -3207,8 +3642,73 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+             };
+             clock.Switch(SpringProfile::kIslandChain);
+             WithLanes([&]<typename L>() {
+-                L::Chain(f, fixed, plan.island_chains, substep_squared, limit);
++                L::Chain(f, fixed, plan.island_chains, substep_squared, fixes, limit);
+             });
++            // kFixMagicaAngle: Magica Cloth 2's AngleConstraint over every
++            // chain, parents first, kMagicaAngleIterations times: the limit
++            // turns the bone about kMagicaLimitCenter of it, the restoration
++            // turns it toward its animated vector by the attraction's share
++            // of the substep (split over the passes) about a point moving
++            // from 0.1 to 0.5 of it; both ends move by their inverse masses
++            // and the velocity reference takes the moves' share.
++            if ((fixes & kFixMagicaAngle) != 0) {
++                const auto turn_bone = [&](uint32_t slot, Vec3& head, Vec3& x, const Vec3& turned,
++                                           float center, float share) {
++                    const auto head_weight = head_mass(slot);
++                    const auto weight = f.At(kInverseMass, slot);
++                    const auto bone = Sub(x, head);
++                    const auto pivot = Add(head, Scale(bone, center));
++                    const auto head_move = Scale(Sub(Sub(pivot, Scale(turned, center)), head), head_weight);
++                    const auto move = Scale(Sub(Add(pivot, Scale(turned, 1.0f - center)), x), weight);
++                    head = Add(head, head_move);
++                    x = Add(x, move);
++                    f.Set(kVelocityFrom, slot, Add(f.Get(kVelocityFrom, slot), Scale(move, share)));
++                    if (!pinned(slot)) {
++                        const auto parent = fixed[slot].parent;
++                        f.Set(kVelocityFrom, parent,
++                              Add(f.Get(kVelocityFrom, parent), Scale(head_move, share)));
++                    }
++                };
++                for (int pass = 0; pass < kMagicaAngleIterations; ++pass) {
++                    const auto center =
++                        0.1f + 0.4f * static_cast<float>(pass) / (kMagicaAngleIterations - 1);
++                    for (uint32_t slot = 0; slot < count; ++slot) {
++                        if (!live(slot) || f.At(kInverseMass, slot) == 0.0f) {
++                            continue;
++                        }
++                        const auto head_spot = head_of(slot);
++                        auto head = get(head_spot);
++                        auto x = f.Get(kX, slot);
++                        if (f.Has(slot, kLimited) && Length(Sub(x, head)) > kEpsilon) {
++                            const auto limited = limit(slot, head, x);
++                            turn_bone(slot, head, x, Sub(limited, head), kMagicaLimitCenter,
++                                      kMagicaLimitVelocityShare);
++                        }
++                        const auto attract = f.At(kAttract, slot);
++                        const auto bone = Sub(x, head);
++                        const auto length = Length(bone);
++                        if (attract >= 0.0f && length > kEpsilon) {
++                            const auto from = Scale(bone, 1.0f / length);
++                            const auto to = f.Get(kDirection, slot);
++                            const auto cosine = std::clamp(Dot(from, to), -1.0f, 1.0f);
++                            const auto axis = Cross(from, to);
++                            const auto sine = Length(axis);
++                            if (sine > kEpsilon) {
++                                const auto share = 1.0f / (1.0f + attract / substep_squared) /
++                                                   kMagicaAngleIterations;
++                                const auto angle = std::atan2(sine, cosine) * share;
++                                mat3 rotation;
++                                AxisAngle(Scale(axis, 1.0f / sine), std::cos(angle), std::sin(angle),
++                                          rotation);
++                                turn_bone(slot, head, x, Rotate(rotation, bone), center,
++                                          kMagicaRestorationVelocityShare);
++                            }
++                        }
++                        put(head_spot, head);
++                        f.Set(kX, slot, x);
++                    }
++                }
++            }
+             // Lateral links: a toward the point between b and c, by the
+             // inverse masses and the point's shares, kIslandLinkStiffness of
+             // the way to the rest length and at most kIslandLinkStretchCap
+@@ -3471,8 +3971,19 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+             // mode): a link between two tails outside a capsule still keeps
+             // out of it; its ends move by their shares and inverse masses.
+             const auto link_edge = [&](uint32_t index, uint32_t k) {
++                if ((fixes & kFixNoEdges) != 0) {
++                    return;
++                }
+                 const auto& link = plan.links[index];
+                 const auto& near = island.near[k];
++                // kFixEdgeMoving: a capsule the animation holds still this
++                // step cannot walk into the cloth between two strands; the
++                // tails' own contacts keep the cloth off it.
++                if ((fixes & kFixEdgeMoving) != 0 &&
++                    std::max(Length(Sub(near.head, near.old_head)),
++                             Length(Sub(near.tail, near.old_tail))) < kEdgeStillMotion) {
++                    return;
++                }
+                 const bool has_c = link.c != kPinned;
+                 const auto b_share = has_c ? 1.0f - link.share : 1.0f;
+                 const auto c_share = has_c ? link.share : 0.0f;
+@@ -3512,12 +4023,51 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+                 if (!(depth > 0.0f) || !(total > 0.0f)) {
+                     return;
+                 }
+-                const auto lambda = depth / std::max(total, kIslandMinLever);
+-                f.Set(kX, link.a, Add(f.Get(kX, link.a), Scale(normal, a_mass * g0 * lambda)));
+-                f.Set(kX, link.b, Add(f.Get(kX, link.b), Scale(normal, b_mass * g1 * lambda)));
++                auto push = depth;
++                if ((fixes & kFixEdgeDrape) != 0) {
++                    // The link's ends against the capsule's axis at the
++                    // substep's end: both resting on it (within the band)
++                    // short of a wrap, their own contacts hold the cloth;
++                    // else the chord sinks by its sagitta, and by the deeper
++                    // end's depth, before the link pushes.
++                    const auto b0 = Lerp(near.old_head, near.head, sweep_to);
++                    const auto b1 = Lerp(near.old_tail, near.tail, sweep_to);
++                    const auto a_offset = Sub(a_x, ClosestOnSegment(a_x, b0, b1));
++                    const auto end_offset = Sub(end, ClosestOnSegment(end, b0, b1));
++                    const auto a_depth = reach - Length(a_offset);
++                    const auto end_depth = reach - Length(end_offset);
++                    const auto cosine =
++                        Dot(Normalize(a_offset, normal), Normalize(end_offset, normal));
++                    if (a_depth > -band && end_depth > -band && cosine > kEdgeWrapCosine) {
++                        return;
++                    }
++                    const auto sagitta =
++                        reach * (1.0f - std::sqrt(std::max(0.0f, 0.5f + 0.5f * cosine))) *
++                        std::clamp(cosine / kEdgeSagittaCosine, 0.0f, 1.0f);
++                    push = depth - std::max({a_depth, end_depth, 0.0f}) - sagitta;
++                    if (!(push > 0.0f)) {
++                        return;
++                    }
++                }
++                const auto lambda = push / std::max(total, kIslandMinLever);
++                const auto a_move = Scale(normal, a_mass * g0 * lambda);
++                const auto b_move = Scale(normal, b_mass * g1 * lambda);
++                f.Set(kX, link.a, Add(f.Get(kX, link.a), a_move));
++                f.Set(kX, link.b, Add(f.Get(kX, link.b), b_move));
+                 if (has_c) {
+                     f.Set(kX, link.c, Add(f.Get(kX, link.c), Scale(normal, c_mass * g2 * lambda)));
+                 }
++                if ((fixes & kFixEdgeCarry) != 0) {
++                    // The push moves the velocity reference along: it does
++                    // not turn into velocity.
++                    f.Set(kVelocityFrom, link.a, Add(f.Get(kVelocityFrom, link.a), a_move));
++                    f.Set(kVelocityFrom, link.b, Add(f.Get(kVelocityFrom, link.b), b_move));
++                    if (has_c) {
++                        f.Set(kVelocityFrom, link.c,
++                              Add(f.Get(kVelocityFrom, link.c),
++                                  Scale(normal, c_mass * g2 * lambda)));
++                    }
++                }
+                 const auto moving = surface_of(near, shares.q);
+                 rub(link.a, normal, moving);
+                 rub(link.b, normal, moving);
+@@ -3525,13 +4075,288 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+                     rub(link.c, normal, moving);
+                 }
+                 mark(link.a, normal, near.index);
++                if ((fixes & kFixEdgeContact) != 0) {
++                    // A contact of the edge (its point between a and the
++                    // nearer of b and c): the velocity pass stops it
++                    // approaching the capsule, so the push does not bounce.
++                    island.contacts.push_back(
++                        {.a0 = link.a,
++                         .a1 = has_c && link.share > 0.5f ? link.c : link.b,
++                         .b0 = kPinned,
++                         .b1 = kPinned,
++                         .s = shares.p,
++                         .t = 1.0f,
++                         .normal = normal,
++                         .surface = moving,
++                         .pair = false,
++                         .one_sided = false,
++                         .resting = false});
++                    island.contact_keys.push_back(link.a);
++                }
++            };
++            // kFixMagicaContacts / kFixMagicaEdges: Magica Cloth 2's
++            // collision against the near colliders, from where the substep's
++            // constraints left each particle (SolverPointConstraint for
++            // strands, SolverEdgeConstraint + SumEdgeConstraint for linked
++            // strands' bones and lateral links).
++            const bool magica_contacts = (fixes & kFixMagicaContacts) != 0;
++            const bool edge_mode = (fixes & kFixMagicaEdges) != 0;
++            const auto magica_collide = [&]() {
++                for (uint32_t slot = 0; slot < count; ++slot) {
++                    f.Set(kEdgeSum, slot, {});
++                    f.Set(kEdgeNormal, slot, {});
++                    f.Set(kEdgeSurface, slot, {});
++                    f.At(kEdgeCount, slot) = 0.0f;
++                    f.At(kEdgeFriction, slot) = 0.0f;
++                }
++                // A capsule's old and new axis this substep.
++                const auto axes = [&](const SpringIslandCollider& near, Vec3& a0, Vec3& a1, Vec3& b0,
++                                      Vec3& b1) {
++                    a0 = Lerp(near.old_head, near.head, sweep_from);
++                    a1 = Lerp(near.old_tail, near.tail, sweep_from);
++                    b0 = Lerp(near.old_head, near.head, sweep_to);
++                    b1 = Lerp(near.old_tail, near.tail, sweep_to);
++                };
++                // Records a contact's friction (within a particle radius of
++                // the surface) on a particle.
++                const auto rubbed = [&](uint32_t slot, float friction, const Vec3& normal,
++                                        const Vec3& surface) {
++                    if (slot == kPinned || !live(slot) || f.At(kInverseMass, slot) == 0.0f) {
++                        return;
++                    }
++                    if (friction > f.At(kEdgeFriction, slot)) {
++                        f.At(kEdgeFriction, slot) = friction;
++                        f.Set(kEdgeSurface, slot, surface);
++                    }
++                    f.Set(kEdgeNormal, slot, Add(f.Get(kEdgeNormal, slot), normal));
++                };
++                const auto pushed = [&](uint32_t slot, const Vec3& move) {
++                    if (slot == kPinned || !live(slot) || f.At(kInverseMass, slot) == 0.0f) {
++                        return;
++                    }
++                    f.Set(kEdgeSum, slot, Add(f.Get(kEdgeSum, slot), move));
++                    f.At(kEdgeCount, slot) += 1.0f;
++                };
++                // Point mode: a strand's particle out of each collider from
++                // the same position, the pushes averaged.
++                for (uint32_t slot = 0; slot < count; ++slot) {
++                    if (!live(slot) || f.At(kInverseMass, slot) == 0.0f) {
++                        continue;
++                    }
++                    // Linked strands in edge mode keep only the colliders
++                    // their edges do not meet (planes, inside capsules).
++                    const bool edges = edge_mode && f.Has(slot, kLinked);
++                    if (!edges && !magica_contacts) {
++                        continue;
++                    }
++                    const auto x = f.Get(kX, slot);
++                    const auto radius = std::max(f.At(kHit, slot), 1e-4f);
++                    const auto direction = f.Get(kDirection, slot);
++                    Vec3 add{};
++                    Vec3 add_normal{};
++                    int added = 0;
++                    Vec3 normals{};
++                    float nearest = INFINITY;
++                    Vec3 surface{};
++                    const auto near_first = f.Word(kNearFirst, slot);
++                    for (auto k = near_first; k < near_first + f.Word(kNearCount, slot); ++k) {
++                        const auto& near = island.near[k];
++                        // Cloth pieces meet capsules with their edges.
++                        if (edges && near.type == bake::SpringColliderType::kOutside) {
++                            continue;
++                        }
++                        Vec3 normal;
++                        float distance;
++                        Vec3 moved = x;
++                        float share = 0.0f;
++                        if (near.type == bake::SpringColliderType::kPlane) {
++                            normal = Normalize(Sub(near.tail, near.head), direction);
++                            distance = Dot(Sub(x, near.head), normal) - radius;
++                        } else if (near.type == bake::SpringColliderType::kInside) {
++                            const auto closest = ClosestOnSegment(x, near.head, near.tail);
++                            const auto offset = Sub(x, closest);
++                            normal = Scale(Normalize(offset, direction), -1.0f);
++                            distance = std::max(near.radius - radius, 0.0f) - Length(offset);
++                        } else {
++                            Vec3 a0, a1, b0, b1;
++                            axes(near, a0, a1, b0, b1);
++                            share = ShareOnSegment(x, a0, a1);
++                            normal = Normalize(Sub(x, Lerp(a0, a1, share)), direction);
++                            distance = Dot(Sub(x, Add(Lerp(b0, b1, share),
++                                                      Scale(normal, near.radius + radius))),
++                                           normal);
++                        }
++                        if (distance <= 0.0f) {
++                            moved = Sub(x, Scale(normal, distance));
++                            add = Add(add, Sub(moved, x));
++                            add_normal = Add(add_normal, normal);
++                            ++added;
++                            mark(slot, normal, near.index);
++                        }
++                        if (distance <= radius) {
++                            normals = Add(normals, normal);
++                            if (distance < nearest) {
++                                nearest = distance;
++                                surface = surface_of(near, share);
++                            }
++                        }
++                    }
++                    if (added > 0) {
++                        const auto agree = Length(Scale(add_normal, 1.0f / static_cast<float>(added)));
++                        if (agree > kEpsilon) {
++                            f.Set(kX, slot,
++                                  Add(x, Scale(add, std::min(agree, 1.0f) / static_cast<float>(added))));
++                        }
++                    }
++                    if (nearest <= radius && Dot(normals, normals) > 1e-6f) {
++                        rubbed(slot, 1.0f - std::clamp(nearest / radius, 0.0f, 1.0f),
++                               Normalize(normals, Vec3{}), surface);
++                    }
++                }
++                // Edge mode: a cloth piece's bones and lateral links out of
++                // the capsules near their first particle, each edge's push
++                // split onto its ends by their shares, averaged per edge over
++                // the capsules and per particle over its edges.
++                const auto edge = [&](uint32_t owner, const Vec3& e0, const Vec3& e1, float r0,
++                                      float r1, Vec3& move0, Vec3& move1, float& friction,
++                                      Vec3& normals, Vec3& surface) {
++                    Vec3 add0{};
++                    Vec3 add1{};
++                    Vec3 add_normal{};
++                    int added = 0;
++                    float nearest = INFINITY;
++                    const auto range = 0.5f * (r0 + r1);
++                    const auto near_first = f.Word(kNearFirst, owner);
++                    for (auto k = near_first; k < near_first + f.Word(kNearCount, owner); ++k) {
++                        const auto& near = island.near[k];
++                        if (near.type != bake::SpringColliderType::kOutside) {
++                            continue;
++                        }
++                        Vec3 a0, a1, b0, b1;
++                        axes(near, a0, a1, b0, b1);
++                        const auto shares = ClosestBetweenSegments(e0, e1, a0, a1);
++                        const auto on_edge = Lerp(e0, e1, shares.p);
++                        const auto apart = Sub(on_edge, Lerp(a0, a1, shares.q));
++                        const auto length = Length(apart);
++                        if (!(length > 1e-9f)) {
++                            continue;
++                        }
++                        const auto normal = Scale(apart, 1.0f / length);
++                        const auto swept = Lerp(Sub(b0, a0), Sub(b1, a1), shares.q);
++                        const auto thickness = r0 + (r1 - r0) * shares.p + near.radius;
++                        if (length - Dot(normal, swept) > thickness + range) {
++                            continue;
++                        }
++                        const auto gap = Dot(normal, Sub(on_edge, Lerp(b0, b1, shares.q))) - thickness;
++                        if (gap < 0.0f) {
++                            const auto b_0 = 1.0f - shares.p;
++                            const auto b_1 = shares.p;
++                            const auto scale = -gap / (b_0 * b_0 + b_1 * b_1);
++                            add0 = Add(add0, Scale(normal, b_0 * scale));
++                            add1 = Add(add1, Scale(normal, b_1 * scale));
++                            add_normal = Add(add_normal, normal);
++                            ++added;
++                        }
++                        if (gap <= range) {
++                            normals = Add(normals, normal);
++                            if (gap < nearest) {
++                                nearest = gap;
++                                surface = surface_of(near, shares.q);
++                            }
++                        }
++                    }
++                    move0 = {};
++                    move1 = {};
++                    if (added > 0) {
++                        const auto agree = Length(Scale(add_normal, 1.0f / static_cast<float>(added)));
++                        if (agree > kEpsilon) {
++                            const auto t = std::min(agree, 1.0f) / static_cast<float>(added);
++                            move0 = Scale(add0, t);
++                            move1 = Scale(add1, t);
++                        }
++                    }
++                    friction = nearest <= range && range > 0.0f
++                                   ? 1.0f - std::clamp(nearest / range, 0.0f, 1.0f)
++                                   : -1.0f;
++                    return added > 0;
++                };
++                for (uint32_t slot = 0; slot < count && edge_mode; ++slot) {
++                    if (!live(slot) || !f.Has(slot, kLinked)) {
++                        continue;
++                    }
++                    const auto head_slot_of = head_slot(slot);
++                    const auto e0 = get(head_of(slot));
++                    const auto r1 = f.At(kHit, slot);
++                    const auto r0 = head_slot_of == kPinned ? r1 : f.At(kHit, head_slot_of);
++                    Vec3 move0, move1, normals{}, surface{};
++                    float friction;
++                    if (edge(slot, e0, f.Get(kX, slot), r0, r1, move0, move1, friction, normals,
++                             surface)) {
++                        pushed(head_slot_of, move0);
++                        pushed(slot, move1);
++                    }
++                    if (friction >= 0.0f && Dot(normals, normals) > 1e-6f) {
++                        const auto normal = Normalize(normals, Vec3{});
++                        rubbed(head_slot_of, friction, normal, surface);
++                        rubbed(slot, friction, normal, surface);
++                    }
++                }
++                for (const auto& link : plan.links) {
++                    const bool has_c = link.c != kPinned;
++                    if (!edge_mode || !live(link.a) || !live(link.b) || (has_c && !live(link.c))) {
++                        continue;
++                    }
++                    const auto end = has_c ? Lerp(f.Get(kX, link.b), f.Get(kX, link.c), link.share)
++                                           : f.Get(kX, link.b);
++                    Vec3 move0, move1, normals{}, surface{};
++                    float friction;
++                    if (edge(link.a, f.Get(kX, link.a), end, f.At(kHit, link.a), f.At(kHit, link.b),
++                             move0, move1, friction, normals, surface)) {
++                        pushed(link.a, move0);
++                        pushed(link.b, has_c ? Scale(move1, 1.0f - link.share) : move1);
++                        if (has_c) {
++                            pushed(link.c, Scale(move1, link.share));
++                        }
++                    }
++                    if (friction >= 0.0f && Dot(normals, normals) > 1e-6f) {
++                        const auto normal = Normalize(normals, Vec3{});
++                        rubbed(link.a, friction, normal, surface);
++                        rubbed(link.b, friction, normal, surface);
++                        if (has_c) {
++                            rubbed(link.c, friction, normal, surface);
++                        }
++                    }
++                }
++                // The averages, and the friction for the velocity pass.
++                for (uint32_t slot = 0; slot < count; ++slot) {
++                    const auto edges = f.At(kEdgeCount, slot);
++                    if (edges > 0.0f) {
++                        const auto move = Scale(f.Get(kEdgeSum, slot), 1.0f / edges);
++                        f.Set(kX, slot, Add(f.Get(kX, slot), move));
++                        mark(slot, Normalize(move, Vec3{}), SpringStats::kNone);
++                    }
++                    const auto friction = f.At(kEdgeFriction, slot);
++                    const auto normal = f.Get(kEdgeNormal, slot);
++                    if (friction > 0.0f && Dot(normal, normal) > 1e-6f) {
++                        f.At(kFriction, slot) = std::max(f.At(kFriction, slot), friction);
++                        f.Set(kFrictionSum, slot,
++                              Add(f.Get(kFrictionSum, slot), Normalize(normal, Vec3{})));
++                        f.Set(kSurfaceVelocity, slot, f.Get(kEdgeSurface, slot));
++                    }
++                }
+             };
+             WithLanes([&]<typename L>() {
+                 L::Collide(f, fixed, plan.island_colliders, island.near, sweep_from, sweep_to,
+-                           front_share, ease, rings, collide_entry, collide_backstop);
+-                L::LinkEdges(f, plan.links, plan.island_links, island.near, sweep_from, sweep_to,
+-                             link_edge);
++                           front_share, ease, rings, !magica_contacts,
++                           !magica_contacts && !edge_mode, collide_entry, collide_backstop);
++                if (!edge_mode) {
++                    L::LinkEdges(f, plan.links, plan.island_links, island.near, sweep_from,
++                                 sweep_to, link_edge);
++                }
+             });
++            if (magica_contacts || edge_mode) {
++                magica_collide();
++            }
+             reorder(0);
+             // A cloth piece's distance constraint again after the collisions
+             // (Magica Cloth: it undoes their disturbance and prevents
+@@ -3628,12 +4453,34 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+                 if (resting && !(distance > kEpsilon)) {
+                     return;
+                 }
++                // kFixPairStartNormals: apart along the segments' separation
++                // at the substep's start, each keeping its own side.
++                Vec3 start_normal{};
++                bool started = false;
++                if ((fixes & kFixPairStartNormals) != 0) {
++                    const auto start_head = [&](uint32_t slot) {
++                        return pinned(slot) ? f.Get(kHead, slot) : f.Get(kStart, fixed[slot].parent);
++                    };
++                    const auto a_start_head = start_head(pair.a);
++                    const auto b_start_head = start_head(pair.b);
++                    const auto a_start = f.Get(kStart, pair.a);
++                    const auto b_start = f.Get(kStart, pair.b);
++                    const auto start = ClosestBetweenSegments(a_start_head, a_start, b_start_head, b_start);
++                    const auto apart = Sub(Lerp(a_start_head, a_start, start.p),
++                                           Lerp(b_start_head, b_start, start.q));
++                    const auto length = Length(apart);
++                    if (length > kEpsilon) {
++                        start_normal = Scale(apart, 1.0f / length);
++                        started = true;
++                    }
++                }
+                 const auto normal =
+-                    resting ? Scale(offset, 1.0f / distance)
+-                            : PushNormal(offset,
+-                                         Sub(Lerp(a_head, a_aimed, shares.p),
+-                                             Lerp(b_head, b_aimed, shares.q)),
+-                                         Normalize(Sub(a_aimed, b_aimed), Vec3{0.0f, 0.0f, 1.0f}));
++                    started   ? start_normal
++                    : resting ? Scale(offset, 1.0f / distance)
++                              : PushNormal(offset,
++                                           Sub(Lerp(a_head, a_aimed, shares.p),
++                                               Lerp(b_head, b_aimed, shares.q)),
++                                           Normalize(Sub(a_aimed, b_aimed), Vec3{0.0f, 0.0f, 1.0f}));
+                 const auto depth = pair.distance - Dot(offset, normal);
+                 const auto s = shares.p;
+                 const auto t = shares.q;
+@@ -3869,6 +4716,27 @@ void ModelState::StepSprings(const PhysicsFrame& frame) {
+             if (!animate(joints[index], animated)) {
+                 continue;
+             }
++            if (fixed[slot].pivot != kPinned) {
++                // A pivot particle (Magica Cloth 2 writes positions): the
++                // joint's bones move so its pivot is the particle, before its
++                // tail particle turns it.
++                const auto pivot = f.Get(kX, slot);
++                if (!IsFinite(pivot)) {
++                    return false;
++                }
++                const auto moved = Sub(pivot, animated.head);
++                for (auto bone = joints[index].bone; bone < bones[joints[index].bone].subtree_end;
++                     ++bone) {
++                    if (bone_visited_[bone] == 0) {
++                        continue;
++                    }
++                    auto& pose = bone_poses_[bone].pose;
++                    pose[3][0] += moved[0];
++                    pose[3][1] += moved[1];
++                    pose[3][2] += moved[2];
++                }
++                continue;
++            }
+             const auto next = Add(
+                 animated.head,
+                 Scale(Normalize(Sub(f.Get(kX, slot), animated.head), animated.direction),
+diff --git a/modules/test/src/spring_physics_test.cc b/modules/test/src/spring_physics_test.cc
+index ac3e6a1..0d07c3b 100644
+--- a/modules/test/src/spring_physics_test.cc
++++ b/modules/test/src/spring_physics_test.cc
+@@ -1600,6 +1600,171 @@ TEST(SpringPhysicsTest, AClothIslandStripKeepsItsLengthAtAnyRate) {
+     }
+ }
+ 
++// Four laterally linked cloth strands of three 0.1 bones hang 0.04 apart over
++// a horizontal capsule (a seated thigh along Z, radius 0.07; tails 0.02):
++// their tails come to rest on it, and the links between neighbours cross it
++// by their chords' sagitta. The links leave the tails resting on the capsule
++// to their own contacts: at 60 and 144 fps, a second after three seconds of
++// settling, no tail moves faster than 0.02 blocks/s.
++TEST(SpringPhysicsTest, ALinkedStripRestingOnACapsuleStaysStill) {
++    InitCpuInfo();
++    std::vector<ChainSpec> chains;
++    for (int chain = 0; chain < 4; ++chain) {
++        ChainSpec spec;
++        spec.cloth_group = 2;
++        spec.stiffness = 0.5f;
++        for (int k = 0; k <= 3; ++k) {
++            spec.points.push_back({0.04f * (static_cast<float>(chain) - 1.5f), 1.25f - 0.1f * k, 0.0f});
++        }
++        chains.push_back(spec);
++    }
++    auto model = MakeChains(chains, 0.02f);
++    const auto thigh = static_cast<uint32_t>(model.bones.size());
++    auto& bone = model.bones.emplace_back();
++    bone.name = "thigh";
++    bone.parent = "root";
++    bone.pivot = {0, 16, 0};
++    bone.rotate = {0, 0, 0};
++    const auto capsule = static_cast<uint32_t>(model.springs->colliders.size());
++    model.springs->colliders.push_back(
++        model_proto::SpringCollider(thigh, {0, 1.0f, -0.2f}, {0, 1.0f, 0.2f}, 0.07f));
++    for (auto& chain : model.springs->chains) {
++        chain.colliders = {capsule};
++    }
++    // Bones 1-3: the first strand's, 4-6 the second's, ...
++    for (uint32_t chain = 0; chain + 1 < 4; ++chain) {
++        for (uint32_t k = 0; k < 3; ++k) {
++            model.springs->links.push_back(
++                model_proto::SpringLink(1 + chain * 3 + k, 1 + (chain + 1) * 3 + k, 0.04f));
++        }
++    }
++    for (const auto rate : {60.0f, 144.0f}) {
++        SpringHarness harness(model);
++        ASSERT_NE(harness.Baked(), nullptr);
++        gfx::renderer::SpringStats stats;
++        harness.SetSpringStats(&stats);
++        const auto seconds = 1.0f / rate;
++        const auto settle = static_cast<int>(3.0f * rate);
++        std::vector<Vec3> previous;
++        float fastest = 0.0f;
++        float lowest = 1e9f;
++        for (int i = 0; i < settle + static_cast<int>(rate); ++i) {
++            const auto frame = Frame(seconds);
++            ASSERT_TRUE(harness.Step(&frame));
++            std::vector<Vec3> tails;
++            for (int chain = 0; chain < 4; ++chain) {
++                for (int k = 0; k < 3; ++k) {
++                    const auto tail = harness.Posed(static_cast<size_t>(1 + chain * 3 + k),
++                                                    chains[chain].points[k + 1]);
++                    lowest = std::min(lowest, tail[1]);
++                    tails.push_back(tail);
++                }
++            }
++            if (i > settle) {
++                for (size_t k = 0; k < tails.size(); ++k) {
++                    fastest = std::max(fastest, std::hypot(tails[k][0] - previous[k][0],
++                                                           tails[k][1] - previous[k][1],
++                                                           tails[k][2] - previous[k][2]) /
++                                                    seconds);
++                }
++            }
++            previous = tails;
++        }
++        uint32_t contact_steps = 0;
++        for (const auto& joint : stats.joints) {
++            contact_steps += joint.contact_steps;
++        }
++        std::printf("linked strip resting on a capsule at %.0f fps: fastest tail %.4f blocks/s "
++                    "after 3 s, lowest tail %.3f, %u contact steps\n",
++                    rate, fastest, lowest, contact_steps);
++        EXPECT_LT(lowest, 1.0f);  // draped over the capsule's sides
++        EXPECT_LT(fastest, 0.02f);
++    }
++}
++
++// A cape strand of four bones and a ribbon of three hanging off its third
++// bone, as endminf's left cape and ribbon (pifeng_L_a, piaodai_b): the
++// ribbon's root bone sits on the cape bone near its head, so the ribbon's
++// first joint hangs from a point 4.7 cm off the cape joint's tail, the joint
++// above it. Held still for three seconds at 60 and 144 fps, a second later no
++// tail moves faster than 0.02 blocks/s.
++TEST(SpringPhysicsTest, AnIslandChainAtRestStaysStill) {
++    InitCpuInfo();
++    model_proto::GeoModel model;
++    auto& springs = model.springs.emplace();
++    springs.chains.resize(2);
++    const auto add_bone = [&](const std::string& name, const std::string& parent, const Vec3& pivot) {
++        auto& bone = model.bones.emplace_back();
++        bone.name = name;
++        if (!parent.empty()) {
++            bone.parent = parent;
++        }
++        bone.pivot = {pivot[0] * 16, pivot[1] * 16, pivot[2] * 16};
++        bone.rotate = {0, 0, 0};
++    };
++    const auto add_joint = [&](const Vec3& tail, float stiffness, float drag, float gravity,
++                               uint32_t chain, uint32_t group) {
++        auto& joint = springs.joints.emplace_back(model_proto::SpringJoint(
++            static_cast<uint32_t>(model.bones.size() - 1), {tail[0], tail[1], tail[2]}, 0.033f,
++            stiffness, drag, gravity, {0, -1, 0}, chain));
++        joint.cloth_group = group;
++    };
++    add_bone("root", "", {0, 0, 0});
++    add_bone("cape", "root", {-0.099f, 1.628f, -0.144f});
++    const std::vector<Vec3> points{{-0.115f, 1.495f, -0.14f}, {-0.148f, 1.314f, -0.134f},
++                                   {-0.192f, 1.135f, -0.126f}, {-0.24f, 0.941f, -0.117f},
++                                   {-0.283f, 0.768f, -0.11f}};
++    std::string parent = "cape";
++    for (int k = 0; k < 4; ++k) {
++        const auto name = "a" + std::to_string(k);
++        add_bone(name, parent, points[k]);
++        add_joint(points[k + 1], 2.114f, 0.7f, 0.396f, 0, k < 3 ? 2u : 0u);
++        parent = name;
++    }
++    add_bone("ribbon", "a2", {-0.247f, 1.13f, -0.093f});
++    const std::vector<Vec3> strand{{-0.278f, 0.965f, -0.102f}, {-0.287f, 0.84f, -0.112f},
++                                   {-0.296f, 0.731f, -0.116f}, {-0.303f, 0.625f, -0.119f}};
++    parent = "ribbon";
++    for (int k = 0; k < 3; ++k) {
++        const auto name = "b" + std::to_string(k);
++        add_bone(name, parent, strand[k]);
++        add_joint(strand[k + 1], 1.454f, 0.58f, 0.33f, 1, 0);
++        parent = name;
++    }
++    for (const auto rate : {60.0f, 144.0f}) {
++        SpringHarness harness(model);
++        ASSERT_NE(harness.Baked(), nullptr);
++        const auto seconds = 1.0f / rate;
++        const auto settle = static_cast<int>(3.0f * rate);
++        std::vector<Vec3> previous;
++        float fastest = 0.0f;
++        for (int i = 0; i < settle + static_cast<int>(rate); ++i) {
++            const auto frame = Frame(seconds);
++            ASSERT_TRUE(harness.Step(&frame));
++            std::vector<Vec3> tails;
++            for (int k = 0; k < 4; ++k) {
++                tails.push_back(harness.Posed(static_cast<size_t>(2 + k), points[k + 1]));
++            }
++            for (int k = 0; k < 3; ++k) {
++                tails.push_back(harness.Posed(static_cast<size_t>(7 + k), strand[k + 1]));
++            }
++            if (i > settle) {
++                for (size_t k = 0; k < tails.size(); ++k) {
++                    fastest = std::max(fastest, std::hypot(tails[k][0] - previous[k][0],
++                                                           tails[k][1] - previous[k][1],
++                                                           tails[k][2] - previous[k][2]) /
++                                                    seconds);
++                }
++            }
++            previous = tails;
++        }
++        std::printf("cape strand with a ribbon off its side at %.0f fps: fastest tail %.4f "
++                    "blocks/s after 3 s\n",
++                    rate, fastest);
++        EXPECT_LT(fastest, 0.02f);
++    }
++}
++
+ // Cloth metrics of an imported model (YSM_SPRING_REPLAY_MODEL, as
+ // ReplayImportedModel) through scripted body motions: idle, walk, stop, run
+ // start, a 180° turn in 0.25 s, a sudden stop, a jump and its landing, at 30,

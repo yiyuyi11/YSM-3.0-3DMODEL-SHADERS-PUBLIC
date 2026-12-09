@@ -1,0 +1,518 @@
+{
+  "2.3薇薇安皮肤": [
+    "纱",
+    "裙"
+  ],
+  "2_秋桦衣装仁心仁术_UV_Checked": [
+    "P1-Cloth",
+    "P1-Cloth-Skirt",
+    "P1-ClothC"
+  ],
+  "3.1蕾米埃尔-泳装": [
+    "衣",
+    "裙1",
+    "裙2"
+  ],
+  "3.1蕾米埃尔-白": [
+    "衣",
+    "衣2",
+    "衣3",
+    "衣4",
+    "袖子"
+  ],
+  "3.1蕾米埃尔-黑": [
+    "衣",
+    "衣+",
+    "面纱"
+  ],
+  "_刘莳皮肤": [
+    "C1-Cloth",
+    "C1-Skirt",
+    "C2-Skirt",
+    "P1-C1-Cloth"
+  ],
+  "_托洛洛·暮夜天河皮肤": [
+    "ClothesA",
+    "ClothesA_Tranparancy"
+  ],
+  "aglina": [
+    "cloth_01"
+  ],
+  "ardelia": [
+    "cloth_01",
+    "cloth_02",
+    "cloth_03",
+    "cloth_05",
+    "cloth_06"
+  ],
+  "aurora": [
+    "cloth_01",
+    "cloth_02",
+    "cloth_03",
+    "cloth_04"
+  ],
+  "avywen": [
+    "cloth_01"
+  ],
+  "azrila": [
+    "cloth_01",
+    "cloth_02",
+    "cloth_03",
+    "cloth_04"
+  ],
+  "bounda": [
+    "cloth_01",
+    "cloth_02",
+    "cloth_04",
+    "cloth_05"
+  ],
+  "chen": [
+    "cloth_01",
+    "cloth_02",
+    "cloth_03"
+  ],
+  "Destroyer_破坏者休息室": [
+    "Dorm-Pants",
+    "Dorm-TopCloth"
+  ],
+  "Destroyer_破坏者皮肤": [
+    "cth1-TopCloth1",
+    "cth1-TopCloth2",
+    "cth2-Sleeve"
+  ],
+  "endminf": [
+    "cloth_01",
+    "cloth_02",
+    "cloth_03",
+    "cloth_04",
+    "cloth_05"
+  ],
+  "Feys": [],
+  "ikut": [
+    "cloth_01",
+    "cloth_03"
+  ],
+  "jsspsi": [
+    "cloth_01",
+    "cloth_02",
+    "cloth_03",
+    "cloth_04",
+    "cloth_07"
+  ],
+  "karin": [
+    "cloth_01",
+    "cloth_02"
+  ],
+  "Kuro_卡萝原皮": [
+    "Cth1-Skirt",
+    "Cth1-Skirt2",
+    "Cth2-Jacket",
+    "Cth2-Jacket2",
+    "Cth2-Jacket3"
+  ],
+  "Kuro_卡萝皮肤": [
+    "Cth1-JacketBase",
+    "Cth1-JacketSleeve",
+    "Cth2-InSkirt",
+    "Cth2-OutSkirt",
+    "Cth2-SkirtRibbon",
+    "Cth3-InSkirt2",
+    "Cth3-JacketLace"
+  ],
+  "laevat": [
+    "cloth_01",
+    "cloth_02",
+    "cloth_03",
+    "cloth_04",
+    "cloth_05"
+  ],
+  "lastrite": [
+    "cloth_01",
+    "cloth_02",
+    "cloth_03",
+    "cloth_04",
+    "cloth_05"
+  ],
+  "liino": [
+    "cloth_01",
+    "cloth_02",
+    "cloth_03",
+    "cloth_04",
+    "cloth_05",
+    "cloth_06",
+    "cloth_07",
+    "cloth_08",
+    "cloth_09"
+  ],
+  "lizhiyan": [
+    "cloth_01",
+    "cloth_02",
+    "cloth_03",
+    "cloth_04",
+    "cloth_05",
+    "cloth_06"
+  ],
+  "mifu": [
+    "cloth_01",
+    "cloth_02",
+    "cloth_03"
+  ],
+  "OTs14皮肤_改": [
+    "Cth1-Cape",
+    "Cth1-Sleeve",
+    "Cth1-TopCloth",
+    "Cth2-Skirt",
+    "Cth3-Skirt",
+    "Cth3-Sleeve"
+  ],
+  "RX_VepleySSR01_final": [
+    "c_VepleySSR01_slg_cloth1Double_uber",
+    "c_VepleySSR01_slg_cloth1_uber",
+    "c_VepleySSR01_slg_cloth2Double_uber",
+    "c_VepleySSR01_slg_cloth2_uber"
+  ],
+  "seraph": [
+    "cloth_01",
+    "cloth_02",
+    "cloth_03",
+    "cloth_04",
+    "cloth_05",
+    "cloth_06"
+  ],
+  "tangtang": [
+    "cloth_01",
+    "cloth_02",
+    "cloth_03",
+    "cloth_04"
+  ],
+  "typhoea": [
+    "cloth_01",
+    "cloth_02",
+    "cloth_03",
+    "cloth_04",
+    "cloth_05",
+    "cloth_06",
+    "cloth_07"
+  ],
+  "whiten": [
+    "cloth_01",
+    "cloth_02"
+  ],
+  "wulfa": [
+    "cloth_01",
+    "cloth_02",
+    "cloth_03",
+    "cloth_04",
+    "cloth_05",
+    "cloth_06",
+    "cloth_07"
+  ],
+  "yvonne": [
+    "cloth_01",
+    "cloth_02",
+    "cloth_03",
+    "cloth_04"
+  ],
+  "zhuangfy": [
+    "cloth_01",
+    "cloth_02"
+  ],
+  "伊芙琳": [
+    "皮裤",
+    "胸衣",
+    "衣",
+    "衬衣",
+    "黑丝衣"
+  ],
+  "克莱妲原皮": [
+    "Cth1-Cape",
+    "Cth1-Cape2",
+    "Cth2-Pants"
+  ],
+  "克莱妲衣装濯浪焦点": [
+    "P1-Cth1-Coat"
+  ],
+  "千咲_泳装": [
+    "Cloth",
+    "Cloth_Les",
+    "Cloth_Sleeve",
+    "Down_Pants"
+  ],
+  "千夏_午后茶歇": [],
+  "可露凯衣装泳装_头发物理优化": [
+    "Cloth1-A(Tranparency)",
+    "Cloth1-B",
+    "Cloth1-C",
+    "Cloth2A",
+    "Cloth2B"
+  ],
+  "叶瞬光皮肤": [
+    "裙"
+  ],
+  "叶瞬光皮肤-白": [
+    "裙"
+  ],
+  "少女前线2：追放_奇塔": [
+    "Uniform"
+  ],
+  "少女前线2：追放_玛绮朵": [
+    "Cloth1",
+    "Cloth2"
+  ],
+  "少女前线2：追放_绛雨": [
+    "Cloth1A",
+    "Cloth1B",
+    "Cloth2A",
+    "Cloth2B"
+  ],
+  "少女前线2：追放_芙铃_忻跃阳炎-P1": [
+    "上衣-P1",
+    "小裤裤-P1"
+  ],
+  "少女前线2：追放_芙铃_忻跃阳炎-P2": [
+    "上衣-P2",
+    "小裤裤-P2"
+  ],
+  "少女前线2：追放_芙铃_忻跃阳炎-P3": [
+    "上衣-P3",
+    "上衣-P3领巾",
+    "小裤裤-P3"
+  ],
+  "少女前线2：追放_黛烟_玉玲珑": [
+    "Cloth1A",
+    "Cloth1B",
+    "Cloth2A",
+    "Cloth2B"
+  ],
+  "希希芙": [
+    "裙"
+  ],
+  "明日方舟：终末地_小刻": [
+    "Cloth1",
+    "Cloth1Alpha",
+    "Cloth2",
+    "Cloth2Alpha"
+  ],
+  "柚叶泳装手肘修复": [
+    "泳装_Alpha"
+  ],
+  "涂山小玉1.02": [
+    "===cloth01===",
+    "===cloth02===",
+    "===clothtail===",
+    "===clothtrans===",
+    "cloth01+",
+    "cloth02+",
+    "物理袖中",
+    "物理袖内",
+    "物理袖外",
+    "物理裙2",
+    "物理裙3",
+    "物理裙4",
+    "物理裙5",
+    "物理裙6",
+    "物理裙7",
+    "袖子",
+    "袖子1"
+  ],
+  "琳奈_泳装": [
+    "Cloth",
+    "Cloth_Sleeve",
+    "Down_Pants",
+    "Up_Pants"
+  ],
+  "碧蓝航线_新泽西_bunny": [
+    "cloth_xzxbunny"
+  ],
+  "索米·灵海游光皮肤": [
+    "ClothA",
+    "ClothB",
+    "ClothC"
+  ],
+  "索米原皮": [
+    "Cloth1A",
+    "Cloth1B"
+  ],
+  "维克托校园皮_1.1": [
+    "ClothSet-AllUse",
+    "Jacket",
+    "JacketLogo",
+    "Set1-Skirt",
+    "Set1-TopCloth"
+  ],
+  "罗蕾莱-暮色絮语": [
+    "P1-Cloth1-Innerwear",
+    "P1-Cloth1-Jacket",
+    "P1-Cloth1-Skirt",
+    "P1-Cloth3-BrasLace",
+    "P1-Cloth3-SkirtLace"
+  ],
+  "罗蕾莱原皮": [
+    "Cloth1",
+    "Cloth1-Underwear",
+    "Cloth2",
+    "Cloth2-Skirt"
+  ],
+  "芙洛伦衣装睡衣_终": [
+    "Cloth1D",
+    "Cloth2A",
+    "Cloth2B",
+    "Cloth2C",
+    "Cloth2E",
+    "InnerWear"
+  ],
+  "莱娜·作战服·元气魔法": [
+    "ClothA1",
+    "ClothA2",
+    "ClothB1",
+    "ClothB2",
+    "ClothC1"
+  ],
+  "菲欧妮": [],
+  "菲欧妮皮肤-白": [],
+  "菲欧妮皮肤-黑": [],
+  "蓝色星原：旅谣_姬瑟贝露": [
+    "上衣",
+    "小袖子",
+    "袖子"
+  ],
+  "蓝色星原：旅谣_星临者_女": [
+    "上衣",
+    "上衣内",
+    "袖子"
+  ],
+  "蓝色星原：旅谣_涂山小玉": [
+    "Cloth_Dress",
+    "Cloth_Dress_out",
+    "Cloth_Dressin",
+    "Cloth_Flower",
+    "Cloth_Rope",
+    "Cloth_Sleeve",
+    "Cloth_Sleevein",
+    "Prop_Dress_out",
+    "Prop_Sleeve",
+    "Prop_Sleevein"
+  ],
+  "蓝色星原：旅谣_璐璐卡": [
+    "上衣",
+    "披风后背",
+    "披风后背+",
+    "披风肩膀",
+    "披风肩膀+",
+    "披风臂",
+    "披风臂+"
+  ],
+  "蓝色星原：旅谣_米砂": [],
+  "蓝色星原：旅谣_西芙莉雅": [
+    "Cloth",
+    "Cloth_Arm",
+    "Cloth_Neck",
+    "Cloth_in",
+    "Prop_Dress",
+    "Prop_Pants"
+  ],
+  "蓝色星原：旅谣_阿比": [
+    "裙子"
+  ],
+  "西格莉卡_修模绑骨后": [
+    "Cloth",
+    "Cloth_Bow",
+    "Cloth_HeadFlower",
+    "Cloth_Liusu",
+    "Cloth_Peal",
+    "Down_Coatin"
+  ],
+  "鸣潮_千咲1.03_最新": [
+    "内衬",
+    "百褶裙"
+  ],
+  "鸣潮_心_双形态-修模绑骨后-心": [
+    "Cloth",
+    "Cloth_Ear",
+    "Cloth_Sleeve",
+    "Cloth_Sleevein",
+    "Cloth_Star",
+    "Down_Sleeve"
+  ],
+  "鸣潮_心_双形态-修模绑骨后-心_二阶段": [
+    "Cloth",
+    "Cloth_Ear",
+    "Cloth_Sleeve",
+    "Cloth_Sleevein",
+    "Cloth_Star"
+  ],
+  "鸣潮_洛瑟拉-一形态": [
+    "cloth带子",
+    "衬衫内",
+    "裙子",
+    "裙子内"
+  ],
+  "鸣潮_洛瑟拉-二形态": [
+    "上半衣服",
+    "裙内备用",
+    "裙子内"
+  ],
+  "鸣潮_爱弥斯_校服_绑骨修模后": [
+    "MI_Suit01",
+    "裙子"
+  ],
+  "鸣潮_秧秧玄翎1.04_衣服更新2026.7.13": [
+    "B内摆",
+    "B内摆内",
+    "B最外摆",
+    "B最外摆内",
+    "MI_Cloth"
+  ],
+  "鸣潮_穗穗_袖子修正版2.0": [
+    "MI_Cloth",
+    "后摆",
+    "后摆内",
+    "袖子下",
+    "袖子内",
+    "袖子外"
+  ],
+  "鸣潮_绯雪皮肤_修模绑骨后-绯雪": [
+    "Cloth_ArmBow",
+    "Cloth_Les",
+    "Cloth_Sleeve",
+    "Cloth_White",
+    "Down_Dressin",
+    "UpperCloth"
+  ],
+  "鸣潮_绯雪皮肤_修模绑骨后-绯雪_二阶段": [
+    "Cloth_ArmBow",
+    "Cloth_Les",
+    "Cloth_Sleeve",
+    "Cloth_White",
+    "Down_Dressin",
+    "UpperCloth"
+  ],
+  "鸣潮_莉莉_修模绑骨后": [
+    "MI_Cloth1",
+    "袖子",
+    "袖子内"
+  ],
+  "鸣潮_莉莉_护士服_修模绑骨后": [],
+  "鸣潮_达妮娅-红色毛茸袖形态": [
+    "披风",
+    "披风内",
+    "裙内",
+    "连衣裙通用"
+  ],
+  "鸣潮_达妮娅-蓝色形态": [
+    "裙内",
+    "连衣裙通用"
+  ],
+  "鸣潮_达妮娅_白裙绷带": [
+    "MI_Cloth_old2",
+    "后缎带",
+    "裙内1",
+    "裙内2"
+  ],
+  "鸣潮_锁暝_修模绑骨后-改": [
+    "上衣",
+    "斗篷",
+    "袖子",
+    "裙子"
+  ]
+}

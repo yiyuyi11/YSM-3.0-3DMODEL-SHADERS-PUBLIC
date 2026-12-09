@@ -1,0 +1,13 @@
+{
+ "cloth_colliders": true,
+ "stockings": [
+  "丝袜-P3"
+ ],
+ "woven_materials": [
+  "上衣-P3",
+  "上衣-P3领巾",
+  "小裤裤-P3"
+ ],
+ "cloth_solver": "magica",
+ "hip_cloth_contacts": true
+}

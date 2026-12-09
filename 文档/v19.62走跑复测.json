@@ -1,0 +1,891 @@
+{
+  "21": {
+    "model": "Kuro_卡萝原皮",
+    "label": "bind",
+    "before": {
+      "walk": {
+        "edge99": 2.814,
+        "衣料": {
+          "vertices": 8954,
+          "total": 8954,
+          "peak": 21.6,
+          "frames": 28,
+          "fraction": 0.0017062
+        }
+      },
+      "run": {
+        "edge99": 3.452,
+        "衣料": {
+          "vertices": 8954,
+          "total": 8954,
+          "peak": 22.24,
+          "frames": 52,
+          "fraction": 0.0020189
+        }
+      }
+    },
+    "after": {
+      "walk": {
+        "edge99": 2.835,
+        "衣料": {
+          "vertices": 8954,
+          "total": 8954,
+          "peak": 8.87,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      },
+      "run": {
+        "edge99": 3.534,
+        "衣料": {
+          "vertices": 8954,
+          "total": 8954,
+          "peak": 11.05,
+          "frames": 2,
+          "fraction": 5.2e-06
+        }
+      }
+    },
+    "selected": false
+  },
+  "28": {
+    "model": "OTs14皮肤_改",
+    "label": "base",
+    "before": {
+      "walk": {
+        "edge99": 1.826,
+        "衣料": {
+          "vertices": 13707,
+          "total": 13707,
+          "peak": 7.4,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      },
+      "run": {
+        "edge99": 1.91,
+        "衣料": {
+          "vertices": 13707,
+          "total": 13707,
+          "peak": 37.11,
+          "frames": 2,
+          "fraction": 6.7e-06
+        }
+      }
+    },
+    "after": {
+      "walk": {
+        "edge99": 1.826,
+        "衣料": {
+          "vertices": 13707,
+          "total": 13707,
+          "peak": 0.77,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      },
+      "run": {
+        "edge99": 1.91,
+        "衣料": {
+          "vertices": 13707,
+          "total": 13707,
+          "peak": 0.2,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      }
+    },
+    "selected": true
+  },
+  "36": {
+    "model": "yvonne",
+    "label": "bind",
+    "before": {
+      "walk": {
+        "edge99": 1.671,
+        "衣料": {
+          "vertices": 759,
+          "total": 759,
+          "peak": 40.69,
+          "frames": 47,
+          "fraction": 0.0169048
+        }
+      },
+      "run": {
+        "edge99": 1.859,
+        "衣料": {
+          "vertices": 759,
+          "total": 759,
+          "peak": 45.44,
+          "frames": 47,
+          "fraction": 0.029026
+        }
+      }
+    },
+    "after": {
+      "walk": {
+        "edge99": 1.671,
+        "衣料": {
+          "vertices": 759,
+          "total": 759,
+          "peak": 1.04,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      },
+      "run": {
+        "edge99": 1.859,
+        "衣料": {
+          "vertices": 759,
+          "total": 759,
+          "peak": 1.23,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      }
+    },
+    "selected": true
+  },
+  "46": {
+    "model": "少女前线2：追放_奇塔",
+    "label": "base",
+    "before": {
+      "walk": {
+        "edge99": 3.321,
+        "衣料": {
+          "vertices": 6279,
+          "total": 6279,
+          "peak": 25.21,
+          "frames": 6,
+          "fraction": 4.41e-05
+        }
+      },
+      "run": {
+        "edge99": 3.435,
+        "衣料": {
+          "vertices": 6279,
+          "total": 6279,
+          "peak": 39.2,
+          "frames": 11,
+          "fraction": 0.0006101
+        }
+      }
+    },
+    "after": {
+      "walk": {
+        "edge99": 3.321,
+        "衣料": {
+          "vertices": 6279,
+          "total": 6279,
+          "peak": 1.24,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      },
+      "run": {
+        "edge99": 3.436,
+        "衣料": {
+          "vertices": 6279,
+          "total": 6279,
+          "peak": 9.97,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      }
+    },
+    "selected": true
+  },
+  "47": {
+    "model": "少女前线2：追放_玛绮朵",
+    "label": "bind",
+    "before": {
+      "walk": {
+        "edge99": 1.474,
+        "衣料": {
+          "vertices": 96,
+          "total": 96,
+          "peak": 15.0,
+          "frames": 8,
+          "fraction": 0.0141026
+        }
+      },
+      "run": {
+        "edge99": 1.577,
+        "衣料": {
+          "vertices": 96,
+          "total": 96,
+          "peak": 11.51,
+          "frames": 1,
+          "fraction": 0.0008013
+        }
+      }
+    },
+    "after": {
+      "walk": {
+        "edge99": 1.567,
+        "衣料": {
+          "vertices": 96,
+          "total": 96,
+          "peak": 1.29,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      },
+      "run": {
+        "edge99": 1.591,
+        "衣料": {
+          "vertices": 96,
+          "total": 96,
+          "peak": 1.41,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      }
+    },
+    "selected": true
+  },
+  "63": {
+    "model": "罗蕾莱原皮",
+    "label": "base",
+    "before": {
+      "walk": {
+        "edge99": 6.311,
+        "衣料": {
+          "vertices": 3789,
+          "total": 3789,
+          "peak": 18.35,
+          "frames": 25,
+          "fraction": 0.000406
+        }
+      },
+      "run": {
+        "edge99": 7.438,
+        "衣料": {
+          "vertices": 3789,
+          "total": 3789,
+          "peak": 16.84,
+          "frames": 17,
+          "fraction": 0.0002599
+        }
+      }
+    },
+    "after": {
+      "walk": {
+        "edge99": 6.228,
+        "衣料": {
+          "vertices": 3789,
+          "total": 3789,
+          "peak": 1.09,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      },
+      "run": {
+        "edge99": 7.351,
+        "衣料": {
+          "vertices": 3789,
+          "total": 3789,
+          "peak": 1.09,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      }
+    },
+    "selected": true
+  },
+  "71": {
+    "model": "蓝色星原：旅谣_涂山小玉",
+    "label": "base",
+    "before": {
+      "walk": {
+        "edge99": 2.626,
+        "衣料": {
+          "vertices": 4583,
+          "total": 4583,
+          "peak": 35.66,
+          "frames": 65,
+          "fraction": 0.0200708
+        }
+      },
+      "run": {
+        "edge99": 2.959,
+        "衣料": {
+          "vertices": 4583,
+          "total": 4583,
+          "peak": 35.46,
+          "frames": 65,
+          "fraction": 0.0140553
+        }
+      }
+    },
+    "after": {
+      "walk": {
+        "edge99": 2.634,
+        "衣料": {
+          "vertices": 4583,
+          "total": 4583,
+          "peak": 1.24,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      },
+      "run": {
+        "edge99": 2.988,
+        "衣料": {
+          "vertices": 4583,
+          "total": 4583,
+          "peak": 1.61,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      }
+    },
+    "selected": true
+  },
+  "75": {
+    "model": "蓝色星原：旅谣_阿比",
+    "label": "base",
+    "before": {
+      "walk": {
+        "edge99": 1.49,
+        "衣料": {
+          "vertices": 5321,
+          "total": 5321,
+          "peak": 9.2,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      },
+      "run": {
+        "edge99": 1.632,
+        "衣料": {
+          "vertices": 5321,
+          "total": 5321,
+          "peak": 11.8,
+          "frames": 1,
+          "fraction": 2.9e-06
+        }
+      }
+    },
+    "after": {
+      "walk": {
+        "edge99": 1.493,
+        "衣料": {
+          "vertices": 5321,
+          "total": 5321,
+          "peak": 7.21,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      },
+      "run": {
+        "edge99": 1.639,
+        "衣料": {
+          "vertices": 5321,
+          "total": 5321,
+          "peak": 7.07,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      }
+    },
+    "selected": true
+  },
+  "76": {
+    "model": "西格莉卡_修模绑骨后",
+    "label": "base",
+    "before": {
+      "walk": {
+        "edge99": 1.613,
+        "衣料": {
+          "vertices": 8875,
+          "total": 8875,
+          "peak": 24.36,
+          "frames": 6,
+          "fraction": 0.0002306
+        }
+      },
+      "run": {
+        "edge99": 1.89,
+        "衣料": {
+          "vertices": 8875,
+          "total": 8875,
+          "peak": 32.34,
+          "frames": 24,
+          "fraction": 0.000553
+        }
+      }
+    },
+    "after": {
+      "walk": {
+        "edge99": 1.614,
+        "衣料": {
+          "vertices": 8875,
+          "total": 8875,
+          "peak": 1.24,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      },
+      "run": {
+        "edge99": 1.89,
+        "衣料": {
+          "vertices": 8875,
+          "total": 8875,
+          "peak": 1.24,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      }
+    },
+    "selected": true
+  },
+  "83": {
+    "model": "鸣潮_秧秧玄翎1.04_衣服更新2026.7.13",
+    "label": "base",
+    "before": {
+      "walk": {
+        "edge99": 3.672,
+        "衣料": {
+          "vertices": 9591,
+          "total": 9591,
+          "peak": 28.08,
+          "frames": 65,
+          "fraction": 0.0092346
+        }
+      },
+      "run": {
+        "edge99": 3.098,
+        "衣料": {
+          "vertices": 9591,
+          "total": 9591,
+          "peak": 28.07,
+          "frames": 65,
+          "fraction": 0.0050143
+        }
+      }
+    },
+    "after": {
+      "walk": {
+        "edge99": 3.755,
+        "衣料": {
+          "vertices": 9591,
+          "total": 9591,
+          "peak": 3.5,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      },
+      "run": {
+        "edge99": 3.096,
+        "衣料": {
+          "vertices": 9591,
+          "total": 9591,
+          "peak": 4.25,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      }
+    },
+    "selected": true
+  },
+  "84": {
+    "model": "鸣潮_穗穗_袖子修正版2.0",
+    "label": "body",
+    "before": {
+      "walk": {
+        "edge99": 3.936,
+        "衣料": {
+          "vertices": 2266,
+          "total": 2266,
+          "peak": 39.11,
+          "frames": 61,
+          "fraction": 0.0170955
+        }
+      },
+      "run": {
+        "edge99": 4.26,
+        "衣料": {
+          "vertices": 2266,
+          "total": 2266,
+          "peak": 52.75,
+          "frames": 55,
+          "fraction": 0.0135311
+        }
+      }
+    },
+    "after": {
+      "walk": {
+        "edge99": 1.666,
+        "衣料": {
+          "vertices": 2266,
+          "total": 2266,
+          "peak": 3.5,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      },
+      "run": {
+        "edge99": 1.67,
+        "衣料": {
+          "vertices": 2266,
+          "total": 2266,
+          "peak": 2.87,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      }
+    },
+    "selected": true
+  },
+  "87": {
+    "model": "鸣潮_莉莉_修模绑骨后",
+    "label": "base",
+    "before": {
+      "walk": {
+        "edge99": 1.647,
+        "衣料": {
+          "vertices": 18709,
+          "total": 18709,
+          "peak": 36.58,
+          "frames": 65,
+          "fraction": 0.0086754
+        }
+      },
+      "run": {
+        "edge99": 2.037,
+        "衣料": {
+          "vertices": 18709,
+          "total": 18709,
+          "peak": 36.33,
+          "frames": 65,
+          "fraction": 0.008904
+        }
+      }
+    },
+    "after": {
+      "walk": {
+        "edge99": 1.647,
+        "衣料": {
+          "vertices": 18709,
+          "total": 18709,
+          "peak": 1.24,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      },
+      "run": {
+        "edge99": 2.073,
+        "衣料": {
+          "vertices": 18709,
+          "total": 18709,
+          "peak": 16.02,
+          "frames": 1,
+          "fraction": 8e-07
+        }
+      }
+    },
+    "selected": false
+  },
+  "88": {
+    "model": "鸣潮_莉莉_护士服_修模绑骨后",
+    "label": "base",
+    "before": {
+      "walk": {
+        "edge99": 3.932,
+        "衣料": {
+          "vertices": 12493,
+          "total": 12493,
+          "peak": 13.28,
+          "frames": 25,
+          "fraction": 0.0006539
+        }
+      },
+      "run": {
+        "edge99": 3.98,
+        "衣料": {
+          "vertices": 12493,
+          "total": 12493,
+          "peak": 13.29,
+          "frames": 30,
+          "fraction": 0.0009544
+        }
+      }
+    },
+    "after": {
+      "walk": {
+        "edge99": 3.934,
+        "衣料": {
+          "vertices": 12493,
+          "total": 12493,
+          "peak": 3.94,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      },
+      "run": {
+        "edge99": 3.993,
+        "衣料": {
+          "vertices": 12493,
+          "total": 12493,
+          "peak": 3.94,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      }
+    },
+    "selected": true
+  },
+  "90": {
+    "model": "鸣潮_达妮娅-蓝色形态",
+    "label": "body",
+    "before": {
+      "walk": {
+        "edge99": 2.448,
+        "衣料": {
+          "vertices": 18580,
+          "total": 18580,
+          "peak": 50.28,
+          "frames": 65,
+          "fraction": 0.0168626
+        }
+      },
+      "run": {
+        "edge99": 2.552,
+        "衣料": {
+          "vertices": 18580,
+          "total": 18580,
+          "peak": 50.22,
+          "frames": 65,
+          "fraction": 0.0155105
+        }
+      }
+    },
+    "after": {
+      "walk": {
+        "edge99": 2.058,
+        "衣料": {
+          "vertices": 18580,
+          "total": 18580,
+          "peak": 1.24,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      },
+      "run": {
+        "edge99": 2.508,
+        "衣料": {
+          "vertices": 18580,
+          "total": 18580,
+          "peak": 1.24,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      }
+    },
+    "selected": true
+  },
+  "91": {
+    "model": "鸣潮_达妮娅_白裙绷带",
+    "label": "body",
+    "before": {
+      "walk": {
+        "edge99": 2.565,
+        "衣料": {
+          "vertices": 12346,
+          "total": 12346,
+          "peak": 41.52,
+          "frames": 60,
+          "fraction": 0.0198844
+        }
+      },
+      "run": {
+        "edge99": 3.066,
+        "衣料": {
+          "vertices": 12346,
+          "total": 12346,
+          "peak": 40.61,
+          "frames": 65,
+          "fraction": 0.018318
+        }
+      }
+    },
+    "after": {
+      "walk": {
+        "edge99": 1.932,
+        "衣料": {
+          "vertices": 12346,
+          "total": 12346,
+          "peak": 1.24,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      },
+      "run": {
+        "edge99": 2.982,
+        "衣料": {
+          "vertices": 12346,
+          "total": 12346,
+          "peak": 1.24,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      }
+    },
+    "selected": true
+  },
+  "29": {
+    "model": "pelica",
+    "label": "base",
+    "before": {
+      "walk": {
+        "edge99": 2.043,
+        "飘带": {
+          "vertices": 1247,
+          "total": 1247,
+          "peak": 18.65,
+          "frames": 4,
+          "fraction": 0.0013694
+        },
+        "裙摆": {
+          "vertices": 6584,
+          "total": 6584,
+          "peak": 78.04,
+          "frames": 65,
+          "fraction": 0.0867651
+        },
+        "衣摆": {
+          "vertices": 7440,
+          "total": 7440,
+          "peak": 52.19,
+          "frames": 51,
+          "fraction": 0.050488
+        }
+      },
+      "run": {
+        "edge99": 2.431,
+        "飘带": {
+          "vertices": 1247,
+          "total": 1247,
+          "peak": 40.99,
+          "frames": 13,
+          "fraction": 0.0246253
+        },
+        "裙摆": {
+          "vertices": 6584,
+          "total": 6584,
+          "peak": 92.36,
+          "frames": 65,
+          "fraction": 0.0800005
+        },
+        "衣摆": {
+          "vertices": 7440,
+          "total": 7440,
+          "peak": 58.91,
+          "frames": 64,
+          "fraction": 0.039938
+        }
+      }
+    },
+    "after": {
+      "walk": {
+        "edge99": 2.101,
+        "飘带": {
+          "vertices": 1247,
+          "total": 1247,
+          "peak": 1.24,
+          "frames": 0,
+          "fraction": 0.0
+        },
+        "裙摆": {
+          "vertices": 6584,
+          "total": 6584,
+          "peak": 39.99,
+          "frames": 65,
+          "fraction": 0.004442
+        },
+        "衣摆": {
+          "vertices": 7440,
+          "total": 7440,
+          "peak": 1.24,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      },
+      "run": {
+        "edge99": 2.488,
+        "飘带": {
+          "vertices": 1247,
+          "total": 1247,
+          "peak": 4.4,
+          "frames": 0,
+          "fraction": 0.0
+        },
+        "裙摆": {
+          "vertices": 6584,
+          "total": 6584,
+          "peak": 39.87,
+          "frames": 54,
+          "fraction": 0.0006566
+        },
+        "衣摆": {
+          "vertices": 7440,
+          "total": 7440,
+          "peak": 9.75,
+          "frames": 0,
+          "fraction": 0.0
+        }
+      }
+    },
+    "selected": true
+  },
+  "31": {
+    "model": "seraph",
+    "label": "base",
+    "before": {
+      "walk": {
+        "edge99": 1.428,
+        "衣料": {
+          "vertices": 14648,
+          "total": 14648,
+          "peak": 71.61,
+          "frames": 65,
+          "fraction": 0.0289522
+        }
+      },
+      "run": {
+        "edge99": 1.421,
+        "衣料": {
+          "vertices": 14648,
+          "total": 14648,
+          "peak": 111.06,
+          "frames": 65,
+          "fraction": 0.0428675
+        }
+      }
+    },
+    "after": {
+      "walk": {
+        "edge99": 1.478,
+        "衣料": {
+          "vertices": 14648,
+          "total": 14648,
+          "peak": 16.35,
+          "frames": 5,
+          "fraction": 6.3e-06
+        }
+      },
+      "run": {
+        "edge99": 1.588,
+        "衣料": {
+          "vertices": 14648,
+          "total": 14648,
+          "peak": 45.02,
+          "frames": 3,
+          "fraction": 4.2e-06
+        }
+      }
+    },
+    "selected": true
+  }
+}

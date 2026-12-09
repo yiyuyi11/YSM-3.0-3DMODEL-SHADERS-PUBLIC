@@ -1,0 +1,262 @@
+#version 430
+// YSM GPU skinning, stage A: one invocation per unique vertex of a baked model
+// (native gpu::StaticLayout / gpu::FrameLayout blobs). Morph, skin, anti-clip
+// and the outer transform of the CPU mesh and cube paths (native
+// renderer/render_impl.inc, cube/transform_common_impl.inc, anti_clip.h),
+// into Scratch (xyz output-space position, w packed normal) and the
+// output-space bounds. Contract: ~/ysm/handoff/gpuskin.md section 2. The
+// native gtest gpu_skin_test.cc emulates this file line by line against the
+// CPU renderer: change both together.
+layout(local_size_x = 64) in;
+
+struct GpuVertex {
+    vec3 pos;
+    uint group;      // static group index | CUBE_VERTEX
+    vec3 normal;
+    uint clip;       // Clips index + 1, 0: no anti-clip
+    vec2 uv;
+    uint joints01;   // joint0 | joint1 << 16 (bone indices)
+    uint joints23;
+    vec4 weights;
+};
+
+struct GpuMorphDelta {
+    uint morph;
+    float dx;
+    float dy;
+    float dz;
+};
+
+struct GpuClip {
+    uvec2 capsules;  // capsule mask: bits 0-31, bits 32-63
+    float share;
+    float allowance;
+    float margin;
+    uint pad;
+};
+
+struct GpuBone {
+    vec4 pose[3];    // rows of the model-space affine pose
+    vec4 normal[3];  // rows of its normal matrix (w unused)
+    uint light;
+    uint opaqueColor;
+    uint translucentColor;
+    uint flags;
+};
+
+struct GpuCapsule {
+    vec3 head;
+    float radius;
+    vec3 axis;
+    float radiusDelta;
+    vec3 center;
+    float bound;
+    float inverseLengthSquared;
+    float scale;
+    uint valid;
+    uint pad;
+};
+
+layout(std430, binding = 0) readonly buffer Vertices { GpuVertex vertices[]; };
+layout(std430, binding = 1) readonly buffer MorphRanges { uvec2 morphRanges[]; };
+layout(std430, binding = 2) readonly buffer MorphDeltas { GpuMorphDelta morphDeltas[]; };
+layout(std430, binding = 3) readonly buffer Clips { GpuClip clips[]; };
+layout(std430, binding = 4) readonly buffer Bones { GpuBone bones[]; };
+layout(std430, binding = 5) readonly buffer Visible { uint visible[]; };
+layout(std430, binding = 6) readonly buffer MorphWeights { float morphWeights[]; };
+layout(std430, binding = 7) readonly buffer Capsules { GpuCapsule capsules[]; };
+// xyz: floatBitsToUint of the output-space position, w: packed normal bytes.
+layout(std430, binding = 8) writeonly buffer Scratch { uvec4 scratch[]; };
+// Encoded (enc) min xyz, max xyz at uBoundsBase; the host resets them.
+layout(std430, binding = 9) buffer Bounds { uint bounds[]; };
+
+uniform mat4 uOuter;
+uniform mat3 uOuterNormal;
+uniform uint uOuterUniformScale;
+uniform uint uVertexCount;
+uniform uint uMorphActive;
+uniform uint uCapsuleCount;
+uniform uint uBoundsBase;
+
+const uint CUBE_VERTEX = 0x80000000u;
+const uint BONE_UNIFORM_SCALE = 2u;
+
+shared uint sBounds[6];
+
+bool groupVisible(uint group) {
+    return ((visible[group >> 5] >> (group & 31u)) & 1u) != 0u;
+}
+
+vec3 posePoint(uint bone, vec3 p) {
+    vec4 q = vec4(p, 1.0);
+    return vec3(dot(bones[bone].pose[0], q), dot(bones[bone].pose[1], q),
+                dot(bones[bone].pose[2], q));
+}
+
+vec3 poseNormal(uint bone, vec3 n) {
+    return vec3(dot(bones[bone].normal[0].xyz, n),
+                dot(bones[bone].normal[1].xyz, n),
+                dot(bones[bone].normal[2].xyz, n));
+}
+
+// PushOutOfBody (anti_clip.h) in model space, capsules in mask bit order (the
+// low word, then the high word); the CPU's block-level capsule prefilter only
+// skips capsules that cannot reach the vertex.
+vec3 pushOutOfBody(vec3 p, GpuClip clip) {
+    for (uint word = 0u; word < 2u; ++word) {
+        uint mask = clip.capsules[word];
+        while (mask != 0u) {
+            uint index = word * 32u + uint(findLSB(mask));
+            mask &= mask - 1u;
+            if (index >= uCapsuleCount) {
+                return p;
+            }
+            GpuCapsule capsule = capsules[index];
+            if (capsule.valid == 0u) {
+                continue;
+            }
+            vec3 d = p - capsule.head;
+            float t = clamp(dot(d, capsule.axis) * capsule.inverseLengthSquared,
+                            0.0, 1.0);
+            vec3 o = d - capsule.axis * t;
+            float limit = capsule.radius + capsule.radiusDelta * t -
+                          clip.allowance * capsule.scale;
+            float squared = dot(o, o);
+            if (!(limit > 0.0) || squared >= limit * limit) {
+                continue;
+            }
+            float distance = sqrt(squared);
+            if (distance <= 1e-6 * capsule.scale) {
+                continue;
+            }
+            float excess = limit - distance;
+            float ramp = 2.0 * clip.margin * capsule.scale;
+            if (excess < ramp) {
+                float s = excess / ramp;
+                excess *= s * s * (3.0 - 2.0 * s);
+            }
+            float move = excess / distance * clip.share;
+            p += o * move;
+        }
+    }
+    return p;
+}
+
+// NormalizeDirectionScalar: zero when the length is zero or not finite.
+vec3 normalizeOrZero(vec3 v) {
+    float lengthSquared = dot(v, v);
+    if (lengthSquared > 0.0 && !isinf(lengthSquared)) {
+        return v * (1.0 / sqrt(lengthSquared));
+    }
+    return vec3(0.0);
+}
+
+// Mesh normals (SkinMeshBlock): clamp, round half away from zero.
+uint quantizeAway(float value) {
+    value = clamp(value, -1.0, 1.0) * 127.0;
+    int rounded = int(value + (value >= 0.0 ? 0.5 : -0.5));
+    return uint(rounded) & 0xFFu;
+}
+
+// Cube normals (PackSnorm4x8): round half to even, clamp to +-127.
+uint packSnorm8(float value) {
+    return uint(int(clamp(roundEven(value * 127.0), -127.0, 127.0))) & 0xFFu;
+}
+
+// Order-preserving uint encoding of a float for atomicMin / atomicMax.
+uint enc(float value) {
+    uint bits = floatBitsToUint(value);
+    return (bits & 0x80000000u) != 0u ? ~bits : bits | 0x80000000u;
+}
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    uint local = gl_LocalInvocationIndex;
+    if (local < 6u) {
+        sBounds[local] = local < 3u ? 0xFFFFFFFFu : 0u;
+    }
+    memoryBarrierShared();
+    barrier();
+
+    bool drawn = false;
+    vec3 outPos = vec3(0.0);
+    if (i < uVertexCount) {
+        GpuVertex v = vertices[i];
+        uvec4 result = uvec4(0u);
+        if (groupVisible(v.group & ~CUBE_VERTEX)) {
+            vec3 p = v.pos;
+            if (uMorphActive != 0u) {
+                uvec2 range = morphRanges[i];
+                for (uint d = range.x; d < range.x + range.y; ++d) {
+                    GpuMorphDelta delta = morphDeltas[d];
+                    float w = morphWeights[delta.morph];
+                    p.x += w * delta.dx;
+                    p.y += w * delta.dy;
+                    p.z += w * delta.dz;
+                }
+            }
+
+            uint joints[4] = uint[4](v.joints01 & 0xFFFFu, v.joints01 >> 16,
+                                     v.joints23 & 0xFFFFu, v.joints23 >> 16);
+            vec3 acc = vec3(0.0);
+            vec3 nacc = vec3(0.0);
+            float wsum = 0.0;
+            for (int k = 0; k < 4; ++k) {
+                float w = v.weights[k];
+                if (w == 0.0) {
+                    continue;
+                }
+                acc += w * posePoint(joints[k], p);
+                nacc += w * poseNormal(joints[k], v.normal);
+                wsum += w;
+            }
+
+            if (v.clip != 0u && uCapsuleCount != 0u) {
+                acc = pushOutOfBody(acc, clips[v.clip - 1u]);
+            }
+
+            outPos = mat3(uOuter) * acc + wsum * uOuter[3].xyz;
+            vec3 n = uOuterNormal * nacc;
+            uint packedNormal;
+            if ((v.group & CUBE_VERTEX) != 0u) {
+                bool uniformScale = uOuterUniformScale != 0u &&
+                    (bones[joints[0]].flags & BONE_UNIFORM_SCALE) != 0u;
+                if (!uniformScale) {
+                    n = normalizeOrZero(n);
+                }
+                packedNormal = packSnorm8(n.x) | packSnorm8(n.y) << 8 |
+                               packSnorm8(n.z) << 16;
+            } else {
+                float lengthSquared = dot(n, n);
+                float inverse =
+                    lengthSquared > 0.0 ? 1.0 / sqrt(lengthSquared) : 0.0;
+                packedNormal = quantizeAway(n.x * inverse) |
+                               quantizeAway(n.y * inverse) << 8 |
+                               quantizeAway(n.z * inverse) << 16;
+            }
+            result = uvec4(floatBitsToUint(outPos), packedNormal);
+            drawn = true;
+        }
+        scratch[i] = result;
+    }
+
+    if (drawn) {
+        atomicMin(sBounds[0], enc(outPos.x));
+        atomicMin(sBounds[1], enc(outPos.y));
+        atomicMin(sBounds[2], enc(outPos.z));
+        atomicMax(sBounds[3], enc(outPos.x));
+        atomicMax(sBounds[4], enc(outPos.y));
+        atomicMax(sBounds[5], enc(outPos.z));
+    }
+    memoryBarrierShared();
+    barrier();
+    if (local < 3u) {
+        if (sBounds[local] != 0xFFFFFFFFu) {
+            atomicMin(bounds[uBoundsBase + local], sBounds[local]);
+        }
+    } else if (local < 6u) {
+        if (sBounds[local] != 0u) {
+            atomicMax(bounds[uBoundsBase + local], sBounds[local]);
+        }
+    }
+}

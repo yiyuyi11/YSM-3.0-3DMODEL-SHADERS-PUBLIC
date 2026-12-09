@@ -1,0 +1,95 @@
+diff --git "a/\346\272\220\347\240\201/NeoForge/fitbox/src/main/java/com/ysmfit/fitbox/FitEvents.java" "b/\346\272\220\347\240\201/NeoForge/fitbox/src/main/java/com/ysmfit/fitbox/FitEvents.java"
+index 9b3ce31..dcad006 100644
+--- "a/\346\272\220\347\240\201/NeoForge/fitbox/src/main/java/com/ysmfit/fitbox/FitEvents.java"
++++ "b/\346\272\220\347\240\201/NeoForge/fitbox/src/main/java/com/ysmfit/fitbox/FitEvents.java"
+@@ -230,9 +230,10 @@ public final class FitEvents {
+      * The last word on a fitted player's size, whatever else set it: Forge's EntityEvent.Size at LOWEST priority, also
+      * when cancelled, runs after every other handler (Battlefield Movement's or any size mod's, if they use the event)
+      * and gets the result of Player#getDimensions, where fitbox's mixin answers first unless another mixin answered
+-     * before it. Either way the dimensions here are fitbox's for the current state. Mods that write the bounding box
+-     * itself (Battlefield Movement) are handled at the box setter ({@code EntityBoxMixin}). Players without a fitted
+-     * YSM model are left alone.
++     * before it. Either way the dimensions here are fitbox's for the current state, with the attachment points the
++     * size it replaces gives ({@link PlayerFit#attached}: the vanilla VEHICLE point riders are seated by). Mods that
++     * write the bounding box itself (Battlefield Movement) are handled at the box setter ({@code EntityBoxMixin}).
++     * Players without a fitted YSM model are left alone.
+      */
+     @SubscribeEvent(priority = net.neoforged.bus.api.EventPriority.LOWEST, receiveCanceled = true)
+     public void onSize(net.neoforged.neoforge.event.entity.EntityEvent.Size event) {
+@@ -248,7 +249,8 @@ public final class FitEvents {
+             return;
+         }
+         var eye = shape.eye(player, event.getPose());
+-        event.setNewSize(ours.withEyeHeight(Float.isNaN(eye) ? event.getNewSize().eyeHeight() : eye));
++        event.setNewSize(PlayerFit.attached(ours, event.getNewSize())
++            .withEyeHeight(Float.isNaN(eye) ? event.getNewSize().eyeHeight() : eye));
+         var fit = PlayerFit.of(player);
+         fit.sizeOurs = ours;
+         fit.sizeFinal = ours;
+diff --git "a/\346\272\220\347\240\201/NeoForge/fitbox/src/main/java/com/ysmfit/fitbox/PlayerFit.java" "b/\346\272\220\347\240\201/NeoForge/fitbox/src/main/java/com/ysmfit/fitbox/PlayerFit.java"
+index 1239e56..113c581 100644
+--- "a/\346\272\220\347\240\201/NeoForge/fitbox/src/main/java/com/ysmfit/fitbox/PlayerFit.java"
++++ "b/\346\272\220\347\240\201/NeoForge/fitbox/src/main/java/com/ysmfit/fitbox/PlayerFit.java"
+@@ -1,7 +1,12 @@
+ package com.ysmfit.fitbox;
+ 
+ import com.ysmfit.fitbox.core.Shape;
++import java.util.ArrayList;
++import net.minecraft.world.entity.EntityAttachment;
++import net.minecraft.world.entity.EntityAttachments;
++import net.minecraft.world.entity.EntityDimensions;
+ import net.minecraft.world.entity.player.Player;
++import net.minecraft.world.phys.Vec3;
+ import org.jetbrains.annotations.Nullable;
+ 
+ /** Per-player state, stored on the player object itself (a mixin field; see {@link Holder}). */
+@@ -85,4 +90,25 @@ public final class PlayerFit {
+         var fit = ((Holder)player).ysmFitbox$fit();
+         return fit == null ? null : fit.applied;
+     }
++
++    /**
++     * {@code fitted} with the attachment points {@code source} gives explicitly (those that are not its size's
++     * fallbacks); the rest follow the fitted size. Since 1.20.5 a box carries its entity's attachment points and every
++     * vehicle seats its rider by the rider's VEHICLE point (the vanilla player's 0.6 block above the feet: its thighs).
++     * A bare {@code EntityDimensions.scalable(w, h)} falls back to the feet, which seated the fitted player's feet on
++     * the seat: the body 0.6 block above every boat, mount, minecart and chair.
++     */
++    public static EntityDimensions attached(EntityDimensions fitted, EntityDimensions source) {
++        var builder = EntityAttachments.builder();
++        for (var type : EntityAttachment.values()) {
++            var points = new ArrayList<Vec3>();
++            for (Vec3 point; (point = source.attachments().getNullable(type, points.size(), 0f)) != null;) {
++                points.add(point);
++            }
++            if (!points.equals(type.createFallbackPoints(source.width(), source.height()))) {
++                points.forEach(point -> builder.attach(type, point));
++            }
++        }
++        return fitted.withAttachments(builder);
++    }
+ }
+diff --git "a/\346\272\220\347\240\201/NeoForge/fitbox/src/main/java/com/ysmfit/fitbox/mixin/PlayerMixin.java" "b/\346\272\220\347\240\201/NeoForge/fitbox/src/main/java/com/ysmfit/fitbox/mixin/PlayerMixin.java"
+index 64fd671..92b6119 100644
+--- "a/\346\272\220\347\240\201/NeoForge/fitbox/src/main/java/com/ysmfit/fitbox/mixin/PlayerMixin.java"
++++ "b/\346\272\220\347\240\201/NeoForge/fitbox/src/main/java/com/ysmfit/fitbox/mixin/PlayerMixin.java"
+@@ -15,6 +15,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+  * vanilla size decision goes through them: refreshDimensions, and canEnterPose / getBoundingBoxForPose, which
+  * Player#updatePlayerPose uses to refuse a pose (standing up, leaving the crawl) when the fitted box for it would not
+  * fit. SRG names with remap = false: the jar is built without a refmap.
++ *
++ * <p>The fitted box keeps the vanilla box's own attachment points ({@link PlayerFit#attached}: the VEHICLE point that
++ * seats a rider on every vehicle since 1.20.5).
+  */
+ @Mixin(Player.class)
+ public abstract class PlayerMixin implements PlayerFit.Holder {
+@@ -39,7 +42,8 @@ public abstract class PlayerMixin implements PlayerFit.Holder {
+         var dimensions = fit.dimensions(player, pose);
+         float eye = fit.eye(player, pose);
+         if (dimensions == null && Float.isNaN(eye)) return;
+-        if (dimensions == null) dimensions = cir.getReturnValue();
++        var vanilla = cir.getReturnValue();
++        dimensions = dimensions == null ? vanilla : PlayerFit.attached(dimensions, vanilla);
+         cir.setReturnValue(Float.isNaN(eye) ? dimensions : dimensions.withEyeHeight(eye));
+     }
+ }

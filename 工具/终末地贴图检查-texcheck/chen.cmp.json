@@ -1,0 +1,776 @@
+{
+ "atlas": [
+  4096,
+  4096
+ ],
+ "bc7_levels": 5,
+ "materials": [
+  {
+   "name": "body_01",
+   "region": [
+    3495,
+    1747,
+    435,
+    435
+   ],
+   "image": 0,
+   "tiling": null,
+   "atlas_psnr": 99.0,
+   "atlas_alpha_diff": 0.0,
+   "bc7": [
+    {
+     "psnr": 51.61,
+     "max": 3,
+     "p999": 2,
+     "alpha_flips": 0.0
+    },
+    {
+     "psnr": 52.47,
+     "max": 3,
+     "p999": 2,
+     "alpha_flips": 0.0
+    },
+    {
+     "psnr": 54.22,
+     "max": 4,
+     "p999": 4,
+     "alpha_flips": 0.0
+    },
+    {
+     "psnr": 51.19,
+     "max": 8,
+     "p999": 7,
+     "alpha_flips": 0.0
+    },
+    {
+     "psnr": 47.61,
+     "max": 6,
+     "p999": 6,
+     "alpha_flips": 0.0
+    }
+   ]
+  },
+  {
+   "name": "cloth_01",
+   "region": [
+    2,
+    2,
+    1741,
+    1741
+   ],
+   "image": 2,
+   "tiling": null,
+   "atlas_psnr": 99.0,
+   "atlas_alpha_diff": 0.0,
+   "bc7": [
+    {
+     "psnr": 41.96,
+     "max": 132,
+     "p999": 25,
+     "alpha_flips": 0.0
+    },
+    {
+     "psnr": 39.92,
+     "max": 129,
+     "p999": 49,
+     "alpha_flips": 0.00047
+    },
+    {
+     "psnr": 38.39,
+     "max": 129,
+     "p999": 51,
+     "alpha_flips": 0.00066
+    },
+    {
+     "psnr": 38.24,
+     "max": 124,
+     "p999": 51,
+     "alpha_flips": 0.00137
+    },
+    {
+     "psnr": 39.21,
+     "max": 83,
+     "p999": 32,
+     "alpha_flips": 0.00079
+    }
+   ]
+  },
+  {
+   "name": "cloth_02",
+   "region": [
+    1747,
+    2,
+    1741,
+    1741
+   ],
+   "image": 2,
+   "tiling": null,
+   "atlas_psnr": 99.0,
+   "atlas_alpha_diff": 0.0,
+   "bc7": [
+    {
+     "psnr": 41.11,
+     "max": 134,
+     "p999": 35,
+     "alpha_flips": 0.0
+    },
+    {
+     "psnr": 40.26,
+     "max": 127,
+     "p999": 46,
+     "alpha_flips": 0.00043
+    },
+    {
+     "psnr": 39.03,
+     "max": 130,
+     "p999": 53,
+     "alpha_flips": 0.00054
+    },
+    {
+     "psnr": 39.53,
+     "max": 92,
+     "p999": 40,
+     "alpha_flips": 0.00133
+    },
+    {
+     "psnr": 38.09,
+     "max": 74,
+     "p999": 37,
+     "alpha_flips": 0.00079
+    }
+   ]
+  },
+  {
+   "name": "cloth_03",
+   "region": [
+    2,
+    2,
+    1741,
+    1741
+   ],
+   "image": 2,
+   "tiling": null,
+   "atlas_psnr": 99.0,
+   "atlas_alpha_diff": 0.0
+  },
+  {
+   "name": "eyebrow_01",
+   "region": [
+    1747,
+    1747,
+    870,
+    870
+   ],
+   "image": 5,
+   "tiling": null,
+   "atlas_psnr": 99.0,
+   "atlas_alpha_diff": 0.0,
+   "bc7": [
+    {
+     "psnr": 52.36,
+     "max": 17,
+     "p999": 3,
+     "alpha_flips": 0.0
+    },
+    {
+     "psnr": 50.89,
+     "max": 10,
+     "p999": 4,
+     "alpha_flips": 0.0
+    },
+    {
+     "psnr": 49.07,
+     "max": 11,
+     "p999": 6,
+     "alpha_flips": 0.0
+    },
+    {
+     "psnr": 46.22,
+     "max": 30,
+     "p999": 11,
+     "alpha_flips": 0.0
+    },
+    {
+     "psnr": 42.56,
+     "max": 24,
+     "p999": 15,
+     "alpha_flips": 0.0
+    }
+   ]
+  },
+  {
+   "name": "eyeshadow_01",
+   "region": [
+    441,
+    3492,
+    54,
+    54
+   ],
+   "image": 9,
+   "tiling": null,
+   "atlas_psnr": 99.0,
+   "atlas_alpha_diff": 0.0,
+   "bc7": [
+    {
+     "psnr": 99.0,
+     "max": 0,
+     "p999": 0,
+     "alpha_flips": 0.0
+    },
+    {
+     "psnr": 19.96,
+     "max": 148,
+     "p999": 148,
+     "alpha_flips": 0.0
+    },
+    {
+     "psnr": 15.74,
+     "max": 154,
+     "p999": 154,
+     "alpha_flips": 0.0
+    },
+    {
+     "psnr": 20.84,
+     "max": 38,
+     "p999": 38,
+     "alpha_flips": 0.0
+    },
+    {
+     "psnr": 12.38,
+     "max": 97,
+     "p999": 97,
+     "alpha_flips": 0.0
+    }
+   ]
+  },
+  {
+   "name": "face_01",
+   "region": [
+    2621,
+    1747,
+    870,
+    870
+   ],
+   "image": 5,
+   "tiling": null,
+   "atlas_psnr": 99.0,
+   "atlas_alpha_diff": 0.0,
+   "bc7": [
+    {
+     "psnr": 52.35,
+     "max": 9,
+     "p999": 3,
+     "alpha_flips": 0.0
+    },
+    {
+     "psnr": 50.67,
+     "max": 29,
+     "p999": 4,
+     "alpha_flips": 0.0
+    },
+    {
+     "psnr": 49.22,
+     "max": 14,
+     "p999": 6,
+     "alpha_flips": 0.0
+    },
+    {
+     "psnr": 46.71,
+     "max": 25,
+     "p999": 9,
+     "alpha_flips": 0.0
+    },
+    {
+     "psnr": 41.19,
+     "max": 32,
+     "p999": 32,
+     "alpha_flips": 0.0
+    }
+   ]
+  },
+  {
+   "name": "hair_01",
+   "region": [
+    2,
+    1747,
+    1741,
+    1741
+   ],
+   "image": 14,
+   "tiling": null,
+   "atlas_psnr": 99.0,
+   "atlas_alpha_diff": 0.0,
+   "bc7": [
+    {
+     "psnr": 51.73,
+     "max": 7,
+     "p999": 2,
+     "alpha_flips": 0.0
+    },
+    {
+     "psnr": 50.68,
+     "max": 6,
+     "p999": 2,
+     "alpha_flips": 0.0
+    },
+    {
+     "psnr": 49.94,
+     "max": 7,
+     "p999": 3,
+     "alpha_flips": 0.0
+    },
+    {
+     "psnr": 49.33,
+     "max": 6,
+     "p999": 4,
+     "alpha_flips": 0.0
+    },
+    {
+     "psnr": 48.13,
+     "max": 21,
+     "p999": 7,
+     "alpha_flips": 0.0
+    }
+   ]
+  },
+  {
+   "name": "iris_01",
+   "region": [
+    2,
+    3492,
+    435,
+    435
+   ],
+   "image": 17,
+   "tiling": null,
+   "atlas_psnr": 99.0,
+   "atlas_alpha_diff": 0.0,
+   "bc7": [
+    {
+     "psnr": 49.02,
+     "max": 12,
+     "p999": 4,
+     "alpha_flips": 0.0
+    },
+    {
+     "psnr": 47.93,
+     "max": 9,
+     "p999": 6,
+     "alpha_flips": 0.0
+    },
+    {
+     "psnr": 45.75,
+     "max": 26,
+     "p999": 9,
+     "alpha_flips": 0.0
+    },
+    {
+     "psnr": 40.09,
+     "max": 47,
+     "p999": 41,
+     "alpha_flips": 0.0
+    },
+    {
+     "psnr": 34.84,
+     "max": 47,
+     "p999": 41,
+     "alpha_flips": 0.0
+    }
+   ]
+  }
+ ],
+ "maps": [
+  {
+   "material": "cloth_01",
+   "kind": "prop",
+   "file": "images/19.png",
+   "layer": 0,
+   "layer_psnr": 31.07,
+   "bc7": [
+    {
+     "psnr": 38.98,
+     "max": 87
+    },
+    {
+     "psnr": 35.47,
+     "max": 101
+    },
+    {
+     "psnr": 32.55,
+     "max": 129
+    },
+    {
+     "psnr": 29.99,
+     "max": 93
+    },
+    {
+     "psnr": 26.61,
+     "max": 155
+    }
+   ]
+  },
+  {
+   "material": "cloth_01",
+   "kind": "normal",
+   "file": "images/21.png",
+   "layer": 2,
+   "layer_psnr": 33.13,
+   "bc7": [
+    {
+     "psnr": 43.83,
+     "max": 64
+    },
+    {
+     "psnr": 41.54,
+     "max": 68
+    },
+    {
+     "psnr": 41.09,
+     "max": 49
+    },
+    {
+     "psnr": 42.11,
+     "max": 37
+    },
+    {
+     "psnr": 44.78,
+     "max": 13
+    }
+   ]
+  },
+  {
+   "material": "cloth_01",
+   "kind": "emission",
+   "file": "images/20.png",
+   "layer": 1,
+   "layer_psnr": 34.82,
+   "emission_agree": 0.9997,
+   "bc7": [
+    {
+     "psnr": 79.9,
+     "max": 3
+    },
+    {
+     "psnr": 75.16,
+     "max": 6
+    },
+    {
+     "psnr": 68.61,
+     "max": 4
+    },
+    {
+     "psnr": 60.25,
+     "max": 8
+    },
+    {
+     "psnr": 62.45,
+     "max": 5
+    }
+   ]
+  },
+  {
+   "material": "cloth_01",
+   "kind": "outlineMask",
+   "file": "images/22.png",
+   "layer": 4,
+   "layer_psnr": 33.17,
+   "bc7": [
+    {
+     "psnr": 60.49,
+     "max": 12
+    },
+    {
+     "psnr": 55.37,
+     "max": 10
+    },
+    {
+     "psnr": 54.89,
+     "max": 10
+    },
+    {
+     "psnr": 53.11,
+     "max": 9
+    },
+    {
+     "psnr": 52.06,
+     "max": 5
+    }
+   ]
+  },
+  {
+   "material": "cloth_02",
+   "kind": "prop",
+   "file": "images/19.png",
+   "layer": 0,
+   "layer_psnr": 25.67,
+   "bc7": [
+    {
+     "psnr": 38.3,
+     "max": 100
+    },
+    {
+     "psnr": 35.07,
+     "max": 116
+    },
+    {
+     "psnr": 32.1,
+     "max": 121
+    },
+    {
+     "psnr": 29.56,
+     "max": 125
+    },
+    {
+     "psnr": 26.85,
+     "max": 101
+    }
+   ]
+  },
+  {
+   "material": "cloth_02",
+   "kind": "normal",
+   "file": "images/21.png",
+   "layer": 2,
+   "layer_psnr": 30.86,
+   "bc7": [
+    {
+     "psnr": 43.78,
+     "max": 53
+    },
+    {
+     "psnr": 41.49,
+     "max": 56
+    },
+    {
+     "psnr": 41.1,
+     "max": 44
+    },
+    {
+     "psnr": 42.51,
+     "max": 38
+    },
+    {
+     "psnr": 44.84,
+     "max": 22
+    }
+   ]
+  },
+  {
+   "material": "cloth_03",
+   "kind": "prop",
+   "file": "images/19.png",
+   "layer": 0,
+   "painted_by": "cloth_01"
+  },
+  {
+   "material": "cloth_03",
+   "kind": "normal",
+   "file": "images/21.png",
+   "layer": 2,
+   "painted_by": "cloth_01"
+  },
+  {
+   "material": "cloth_03",
+   "kind": "emission",
+   "file": "images/20.png",
+   "layer": 1,
+   "painted_by": "cloth_01"
+  },
+  {
+   "material": "cloth_03",
+   "kind": "outlineMask",
+   "file": "images/22.png",
+   "layer": 4,
+   "painted_by": "cloth_01"
+  },
+  {
+   "material": "face_01",
+   "kind": "outlineMask",
+   "file": "images/24.png",
+   "layer": 4,
+   "layer_psnr": 31.95,
+   "bc7": [
+    {
+     "psnr": 49.1,
+     "max": 26
+    },
+    {
+     "psnr": 44.11,
+     "max": 39
+    },
+    {
+     "psnr": 37.95,
+     "max": 63
+    },
+    {
+     "psnr": 32.3,
+     "max": 86
+    },
+    {
+     "psnr": 27.08,
+     "max": 101
+    }
+   ]
+  },
+  {
+   "material": "hair_01",
+   "kind": "outlineMask",
+   "file": "images/28.png",
+   "layer": 4,
+   "layer_psnr": 25.75,
+   "bc7": [
+    {
+     "psnr": 49.27,
+     "max": 52
+    },
+    {
+     "psnr": 45.79,
+     "max": 40
+    },
+    {
+     "psnr": 41.29,
+     "max": 52
+    },
+    {
+     "psnr": 34.37,
+     "max": 114
+    },
+    {
+     "psnr": 33.59,
+     "max": 54
+    }
+   ]
+  },
+  {
+   "material": "hair_01",
+   "kind": "browMask",
+   "file": "images/29.png",
+   "layer": 4,
+   "layer_psnr": 34.28,
+   "bc7": [
+    {
+     "psnr": 51.54,
+     "max": 64
+    },
+    {
+     "psnr": 48.25,
+     "max": 61
+    },
+    {
+     "psnr": 42.68,
+     "max": 81
+    },
+    {
+     "psnr": 36.9,
+     "max": 99
+    },
+    {
+     "psnr": 31.45,
+     "max": 91
+    }
+   ]
+  },
+  {
+   "material": "hair_01",
+   "kind": "prop",
+   "file": "images/25.png",
+   "layer": 0,
+   "layer_psnr": 30.83,
+   "bc7": [
+    {
+     "psnr": 39.32,
+     "max": 168
+    },
+    {
+     "psnr": 35.28,
+     "max": 107
+    },
+    {
+     "psnr": 31.14,
+     "max": 113
+    },
+    {
+     "psnr": 27.34,
+     "max": 139
+    },
+    {
+     "psnr": 25.03,
+     "max": 111
+    }
+   ]
+  },
+  {
+   "material": "hair_01",
+   "kind": "splitNormal",
+   "file": "images/27.png",
+   "layer": 3,
+   "layer_psnr": 32.36,
+   "bc7": [
+    {
+     "psnr": 44.13,
+     "max": 58
+    },
+    {
+     "psnr": 40.14,
+     "max": 64
+    },
+    {
+     "psnr": 37.21,
+     "max": 53
+    },
+    {
+     "psnr": 34.84,
+     "max": 63
+    },
+    {
+     "psnr": 34.57,
+     "max": 72
+    }
+   ]
+  },
+  {
+   "material": "iris_01",
+   "kind": "baseAlpha",
+   "file": "images/30.png",
+   "layer": 4,
+   "layer_psnr": 41.35,
+   "bc7": [
+    {
+     "psnr": 57.11,
+     "max": 3
+    },
+    {
+     "psnr": 55.04,
+     "max": 4
+    },
+    {
+     "psnr": 52.63,
+     "max": 3
+    },
+    {
+     "psnr": 50.69,
+     "max": 3
+    },
+    {
+     "psnr": 46.98,
+     "max": 3
+    }
+   ]
+  }
+ ],
+ "issues": [
+  "eyeshadow_01: atlas BC7 level 1 PSNR 19.96 (vs 2x2 mean mip)",
+  "eyeshadow_01: atlas BC7 level 2 PSNR 15.74 (vs 2x2 mean mip)",
+  "eyeshadow_01: atlas BC7 level 3 PSNR 20.84 (vs 2x2 mean mip)",
+  "eyeshadow_01: atlas BC7 level 4 PSNR 12.38 (vs 2x2 mean mip)",
+  "cloth_01: prop BC7 layer level 3 PSNR 29.99",
+  "cloth_01: prop BC7 layer level 4 PSNR 26.61",
+  "cloth_02: prop layer rect vs its map: PSNR 25.67",
+  "cloth_02: prop BC7 layer level 3 PSNR 29.56",
+  "cloth_02: prop BC7 layer level 4 PSNR 26.85",
+  "face_01: outlineMask BC7 layer level 4 PSNR 27.08",
+  "hair_01: outlineMask layer rect vs its map: PSNR 25.75",
+  "hair_01: prop BC7 layer level 3 PSNR 27.34",
+  "hair_01: prop BC7 layer level 4 PSNR 25.03"
+ ]
+}

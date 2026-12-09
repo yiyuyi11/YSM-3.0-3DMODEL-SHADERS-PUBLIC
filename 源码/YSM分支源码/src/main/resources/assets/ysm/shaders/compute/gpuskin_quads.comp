@@ -1,0 +1,247 @@
+#version 430
+// YSM GPU skinning, stage B: one invocation per quad of [uQuadFirst,
+// uQuadFirst + uQuadCount) writes the quad's 4 host vertices in the CPU
+// writer's corner order (native renderer/render_impl.inc) from Scratch (stage
+// A). A quad is 4 * stride bytes = stride words, at Output word
+// uOutBaseWord + (quad - uQuadFirst) * stride; fields at unaligned offsets
+// (Iris mid uv at 42, the 55 and 54 byte strides) are assembled byte-wise in
+// quadWords first. Contract: ~/ysm/handoff/gpuskin.md section 2. The native
+// gtest gpu_skin_test.cc emulates this file line by line against the CPU
+// renderer: change both together.
+layout(local_size_x = 64) in;
+
+struct GpuVertex {
+    vec3 pos;
+    uint group;
+    vec3 normal;
+    uint clip;
+    vec2 uv;
+    uint joints01;
+    uint joints23;
+    vec4 weights;
+};
+
+struct GpuBone {
+    vec4 pose[3];    // rows of the model-space affine pose
+    vec4 normal[3];  // rows of its normal matrix (w unused)
+    uint light;
+    uint opaqueColor;
+    uint translucentColor;
+    uint flags;
+};
+
+struct GpuQuad {
+    uvec4 v;         // vertex indices in corner order
+    vec4 tangent;
+    vec2 midUv;
+    uint group;
+    uint flags;      // QUAD_BACK_COPY
+};
+
+struct GpuGroup {
+    uint firstQuad;
+    uint quadCount;
+    uint ownerBone;
+    uint kind;
+};
+
+layout(std430, binding = 0) readonly buffer Vertices { GpuVertex vertices[]; };
+layout(std430, binding = 4) readonly buffer Bones { GpuBone bones[]; };
+layout(std430, binding = 5) readonly buffer Visible { uint visible[]; };
+layout(std430, binding = 8) readonly buffer Scratch { uvec4 scratch[]; };
+layout(std430, binding = 10) readonly buffer Quads { GpuQuad quads[]; };
+layout(std430, binding = 11) readonly buffer Groups { GpuGroup groups[]; };
+layout(std430, binding = 12) writeonly buffer Output { uint words[]; };
+
+uniform mat4 uOuter;
+uniform mat3 uOuterNormal;
+uniform float uOuterOrientation;
+uniform uint uOuterUniformScale;
+uniform uint uHasPbr;
+uniform uint uQuadFirst;
+uniform uint uQuadCount;
+uniform uint uOutBaseWord;
+uniform uint uOverlay;
+uniform uvec2 uEntityId;
+// stride, then byte offsets of Position, Color, UV0, UV1, UV2, Normal,
+// iris_Entity, mc_midTexCoord, at_tangent; -1: absent.
+uniform int uLayout[10];
+
+const int L_STRIDE = 0;
+const int L_POSITION = 1;
+const int L_COLOR = 2;
+const int L_UV0 = 3;
+const int L_UV1 = 4;
+const int L_UV2 = 5;
+const int L_NORMAL = 6;
+const int L_ENTITY = 7;
+const int L_MID_UV = 8;
+const int L_TANGENT = 9;
+
+// Largest vertex stride in bytes (= words per quad) the host may use.
+const int MAX_STRIDE = 64;
+const uint QUAD_BACK_COPY = 1u;
+const uint BONE_UNIFORM_SCALE = 2u;
+const uint BONE_NEGATIVE_ORIENTATION = 4u;
+const uint KIND_MESH_TRANSLUCENT = 1u;
+const uint KIND_CUBE_OPAQUE = 3u;
+const uint KIND_CUBE_TRANSLUCENT = 4u;
+
+uint quadWords[MAX_STRIDE];
+
+bool groupVisible(uint group) {
+    return ((visible[group >> 5] >> (group & 31u)) & 1u) != 0u;
+}
+
+// ORs the low size (1 to 4) bytes of value in at byte offset at of the quad.
+void putBytes(int at, uint value, int size) {
+    if (size < 4) {
+        value &= (1u << (8 * size)) - 1u;
+    }
+    int word = at >> 2;
+    int shift = (at & 3) * 8;
+    quadWords[word] |= value << shift;
+    if (shift != 0 && shift + 8 * size > 32) {
+        quadWords[word + 1] |= value >> (32 - shift);
+    }
+}
+
+void putFloat(int at, float value) {
+    putBytes(at, floatBitsToUint(value), 4);
+}
+
+vec3 boneNormal(uint bone, vec3 v) {
+    return vec3(dot(bones[bone].normal[0].xyz, v),
+                dot(bones[bone].normal[1].xyz, v),
+                dot(bones[bone].normal[2].xyz, v));
+}
+
+vec3 bonePoseDirection(uint bone, vec3 v) {
+    return vec3(dot(bones[bone].pose[0].xyz, v), dot(bones[bone].pose[1].xyz, v),
+                dot(bones[bone].pose[2].xyz, v));
+}
+
+// NormalizeDirectionScalar: zero when the length is zero or not finite.
+vec3 normalizeOrZero(vec3 v) {
+    float lengthSquared = dot(v, v);
+    if (lengthSquared > 0.0 && !isinf(lengthSquared)) {
+        return v * (1.0 / sqrt(lengthSquared));
+    }
+    return vec3(0.0);
+}
+
+// PackSnorm4x8: round half to even, clamp to +-127.
+uint packSnorm8(float value) {
+    return uint(int(clamp(roundEven(value * 127.0), -127.0, 127.0))) & 0xFFu;
+}
+
+// The back copy of a no-culling cube quad faces the other way.
+uint negateNormal(uint packedNormal) {
+    int x = -bitfieldExtract(int(packedNormal), 0, 8);
+    int y = -bitfieldExtract(int(packedNormal), 8, 8);
+    int z = -bitfieldExtract(int(packedNormal), 16, 8);
+    return (uint(x) & 0xFFu) | (uint(y) & 0xFFu) << 8 | (uint(z) & 0xFFu) << 16;
+}
+
+// Iris tangent of a quad: the mesh path (PerformMeshRender) or the cube path
+// (TransformQuadAttributes), both with the owner bone.
+uint quadTangent(GpuQuad quad, uint owner, bool cube, bool back) {
+    vec3 source = quad.tangent.xyz;
+    float orientation = uOuterOrientation *
+        ((bones[owner].flags & BONE_NEGATIVE_ORIENTATION) != 0u ? -1.0 : 1.0);
+    vec4 tangent;
+    if (!cube) {
+        tangent.xyz = normalizeOrZero(uOuterNormal * boneNormal(owner, source));
+        tangent.w = quad.tangent.w == 0.0 ? 1.0 : quad.tangent.w * orientation;
+    } else {
+        bool uniformScale = uOuterUniformScale != 0u &&
+            (bones[owner].flags & BONE_UNIFORM_SCALE) != 0u;
+        if (uniformScale) {
+            tangent.xyz = uOuterNormal * boneNormal(owner, source);
+        } else {
+            tangent.xyz =
+                normalizeOrZero(mat3(uOuter) * bonePoseDirection(owner, source));
+        }
+        tangent.w = quad.tangent.w == 0.0
+            ? 1.0 : quad.tangent.w * orientation * (back ? -1.0 : 1.0);
+    }
+    return packSnorm8(tangent.x) | packSnorm8(tangent.y) << 8 |
+           packSnorm8(tangent.z) << 16 | packSnorm8(tangent.w) << 24;
+}
+
+void main() {
+    uint local = gl_GlobalInvocationID.x;
+    if (local >= uQuadCount) {
+        return;
+    }
+    uint q = uQuadFirst + local;
+    int stride = min(uLayout[L_STRIDE], MAX_STRIDE);
+    uint outBase = uOutBaseWord + local * uint(stride);
+    GpuQuad quad = quads[q];
+    if (!groupVisible(quad.group)) {
+        for (int w = 0; w < stride; ++w) {
+            words[outBase + uint(w)] = 0u;
+        }
+        return;
+    }
+
+    GpuGroup group = groups[quad.group];
+    uint owner = group.ownerBone;
+    bool cube = group.kind >= KIND_CUBE_OPAQUE;
+    bool back = (quad.flags & QUAD_BACK_COPY) != 0u;
+    bool translucent =
+        group.kind == KIND_MESH_TRANSLUCENT || group.kind == KIND_CUBE_TRANSLUCENT;
+    uint color = translucent ? bones[owner].translucentColor : bones[owner].opaqueColor;
+    uint light = bones[owner].light;
+    uint tangent = 0u;
+    if (uHasPbr != 0u && uLayout[L_TANGENT] >= 0) {
+        tangent = quadTangent(quad, owner, cube, back);
+    }
+
+    for (int w = 0; w < stride; ++w) {
+        quadWords[w] = 0u;
+    }
+    for (int corner = 0; corner < 4; ++corner) {
+        uint index = quad.v[corner];
+        uvec4 skinned = scratch[index];
+        int base = corner * stride;
+        if (uLayout[L_POSITION] >= 0) {
+            int at = base + uLayout[L_POSITION];
+            putBytes(at, skinned.x, 4);
+            putBytes(at + 4, skinned.y, 4);
+            putBytes(at + 8, skinned.z, 4);
+        }
+        if (uLayout[L_COLOR] >= 0) {
+            putBytes(base + uLayout[L_COLOR], color, 4);
+        }
+        if (uLayout[L_UV0] >= 0) {
+            vec2 uv = vertices[index].uv;
+            putFloat(base + uLayout[L_UV0], uv.x);
+            putFloat(base + uLayout[L_UV0] + 4, uv.y);
+        }
+        if (uLayout[L_UV1] >= 0) {
+            putBytes(base + uLayout[L_UV1], uOverlay, 4);
+        }
+        if (uLayout[L_UV2] >= 0) {
+            putBytes(base + uLayout[L_UV2], light, 4);
+        }
+        if (uLayout[L_NORMAL] >= 0) {
+            putBytes(base + uLayout[L_NORMAL],
+                     back ? negateNormal(skinned.w) : skinned.w, 3);
+        }
+        if (uLayout[L_ENTITY] >= 0) {
+            putBytes(base + uLayout[L_ENTITY], uEntityId.x, 4);
+            putBytes(base + uLayout[L_ENTITY] + 4, uEntityId.y, 2);
+        }
+        if (uLayout[L_MID_UV] >= 0) {
+            putFloat(base + uLayout[L_MID_UV], quad.midUv.x);
+            putFloat(base + uLayout[L_MID_UV] + 4, quad.midUv.y);
+        }
+        if (uLayout[L_TANGENT] >= 0) {
+            putBytes(base + uLayout[L_TANGENT], tangent, 4);
+        }
+    }
+    for (int w = 0; w < stride; ++w) {
+        words[outBase + uint(w)] = quadWords[w];
+    }
+}

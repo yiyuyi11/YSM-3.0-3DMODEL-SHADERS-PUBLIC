@@ -1,0 +1,30 @@
+modLoader = "javafml"
+loaderVersion = "[47,)"
+license = "MIT"
+# Never loaded on a dedicated server by Forge builds that know this key (47.4.3 does); older ones ignore it, and the
+# mod does nothing on a server anyway.
+clientSideOnly = true
+
+[[mods]]
+modId = "slowwalk"
+version = "1.1.0"
+displayName = "Slow Walk"
+authors = "pelica"
+description = '''Client-only: a key (default N) toggles slow walking at Arknights: Endfield's own walk speed (default 1.22 blocks/s), where YesSteveModel plays the Endfield walk at the game's cadence.
+客户端模组：按键（默认 N）切换慢走，默认速度为终末地的走路速度（约 1.22 格/秒），YSM 在这个速度按游戏的步频播放终末地走路。'''
+# Client-only: no red X in the server list, whatever the server runs.
+displayTest = "IGNORE_ALL_VERSION"
+
+[[dependencies.slowwalk]]
+modId = "forge"
+mandatory = true
+versionRange = "[47,)"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.slowwalk]]
+modId = "minecraft"
+mandatory = true
+versionRange = "[1.20.1,1.20.2)"
+ordering = "NONE"
+side = "CLIENT"
